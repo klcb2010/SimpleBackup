@@ -495,6 +495,43 @@ object CloudCatalog {
         return null
     }
 
+    /** Prints what the cloud really contains, to debug "0 backups" reports. */
+    fun diagnose(target: CloudTarget, log: (String) -> Unit) {
+        val folder = folder()
+        log("云端目录：" + folder)
+        val indexRaw = runCatching { target.read("$folder/$INDEX_NAME") }
+        if (indexRaw.isSuccess) {
+            val bytes = indexRaw.getOrNull()
+            log("index.json：读到了 ${bytes?.size ?: 0} 字节")
+            if (bytes != null) {
+                val parsed = parseIndex(bytes)
+                log("index.json 解析出 ${parsed.size} 条")
+                if (parsed.isEmpty()) log("index 内容：" + String(bytes).take(300))
+            }
+        } else {
+            log("index.json 读取失败：" + (indexRaw.exceptionOrNull()?.message ?: "未知"))
+        }
+        val rootNodes = runCatching { target.list("") }
+        log("根目录：" + (rootNodes.getOrNull()?.size ?: -1) + " 项")
+        rootNodes.getOrNull()?.take(10)?.forEach { log("  " + it.name + (if (it.isDir) "/" else "")) }
+        val nodes = runCatching { target.list(folder) }
+        if (nodes.isFailure) {
+            log("列 $folder 失败：" + (nodes.exceptionOrNull()?.message ?: "未知"))
+            return
+        }
+        val list = nodes.getOrDefault(emptyList())
+        log("$folder 下有 " + list.size + " 项")
+        list.take(10).forEach { log("  " + it.name + (if (it.isDir) "/" else "")) }
+        var count = 0
+        for (pkgNode in list) {
+            if (!pkgNode.isDir || !PACKAGE_PATTERN.matches(pkgNode.name)) continue
+            val stamps = runCatching { target.list("$folder/${pkgNode.name}") }
+                .getOrDefault(emptyList())
+            count += stamps.count { it.isDir }
+        }
+        log("统计到备份目录 " + count + " 份")
+    }
+
     /** Rebuilds index.json from the directories that really exist on the cloud. */
     fun rebuildIndex(target: CloudTarget, log: (String) -> Unit): Boolean {
         val folder = folder()

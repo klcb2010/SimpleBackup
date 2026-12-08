@@ -892,6 +892,17 @@ fun AppRoot() {
                             }
                         }
                     },
+                    onDiagnose = {
+                        val target = CloudFactory.current()
+                        if (target == null) {
+                            Toast.makeText(context, "请先填写并保存云端配置", Toast.LENGTH_SHORT).show()
+                        } else {
+                            runTask("云端诊断") { log, tick ->
+                                CloudCatalog.diagnose(target, log)
+                                tick(1, 1, "完成")
+                            }
+                        }
+                    },
                     onSync = {
                         val target = CloudFactory.current()
                         if (target == null) {

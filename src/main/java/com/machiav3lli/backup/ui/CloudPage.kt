@@ -34,6 +34,7 @@ import com.machiav3lli.backup.Prefs
 fun CloudPage(
     busy: Boolean,
     onTest: () -> Unit,
+    onDiagnose: () -> Unit,
     onSync: () -> Unit,
 ) {
     var type by remember { mutableStateOf(Prefs.cloudType) }
@@ -235,6 +236,10 @@ fun CloudPage(
                         enabled = !busy,
                         modifier = Modifier.weight(1f)
                     ) { Text("测试连接") }
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(onClick = onDiagnose, modifier = Modifier.fillMaxWidth()) {
+                    Text("诊断云端（写入日志）")
                 }
                 Spacer(Modifier.height(10.dp))
                 Button(
