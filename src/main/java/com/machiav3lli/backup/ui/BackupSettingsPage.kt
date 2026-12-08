@@ -39,6 +39,7 @@ private val SIZE_LIMITS = listOf(0 to "无限制", 50 to "50 MB", 100 to "100 MB
 fun BackupSettingsPage(onBack: () -> Unit) {
     var encrypt by remember { mutableStateOf(Prefs.encryptData) }
     var password by remember { mutableStateOf(Prefs.encryptPassword) }
+    var passwordSaved by remember { mutableStateOf<String?>(null) }
     var level by remember { mutableStateOf(Prefs.compressionLevel) }
     var perms by remember { mutableStateOf(Prefs.restorePermissions) }
     var special by remember { mutableStateOf(Prefs.restoreSpecial) }
@@ -83,13 +84,33 @@ fun BackupSettingsPage(onBack: () -> Unit) {
                             value = password,
                             onValueChange = {
                                 password = it
-                                Prefs.encryptPassword = it
+                                passwordSaved = null
                             },
                             label = { Text("加密密码") },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             modifier = Modifier.fillMaxWidth()
                         )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    Prefs.encryptPassword = password
+                                    passwordSaved = if (password.isEmpty()) "密码已清空"
+                                    else "密码已保存"
+                                }
+                            ) { Text("保存密码") }
+                            Text(
+                                text = passwordSaved ?: "改完密码记得点保存",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (passwordSaved != null)
+                                    MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = "还原加密备份时要用同一个密码；密码丢了备份就打不开。",
@@ -169,25 +190,30 @@ fun BackupSettingsPage(onBack: () -> Unit) {
                     )
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SIZE_LIMITS.forEach { (mb, label) ->
-                            if (limit == mb) {
-                                Button(
-                                    onClick = {
-                                        limit = mb
-                                        Prefs.dataSizeLimitMb = mb
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text(label, style = MaterialTheme.typography.labelSmall) }
-                            } else {
-                                OutlinedButton(
-                                    onClick = {
-                                        limit = mb
-                                        Prefs.dataSizeLimitMb = mb
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text(label, style = MaterialTheme.typography.labelSmall) }
+                        SIZE_LIMITS.take(3).forEach { (mb, label) ->
+                            LimitButton(
+                                modifier = Modifier.weight(1f),
+                                label = label,
+                                selected = limit == mb
+                            ) {
+                                limit = mb
+                                Prefs.dataSizeLimitMb = mb
                             }
                         }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SIZE_LIMITS.drop(3).forEach { (mb, label) ->
+                            LimitButton(
+                                modifier = Modifier.weight(1f),
+                                label = label,
+                                selected = limit == mb
+                            ) {
+                                limit = mb
+                                Prefs.dataSizeLimitMb = mb
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(10.dp))
                     SwitchRow(
@@ -236,5 +262,35 @@ private fun SwitchRow(
             }
         }
         Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun LimitButton(
+    modifier: Modifier = Modifier,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+    val height = 40.dp
+    if (selected) {
+        Button(
+            onClick = onClick,
+            modifier = modifier.height(height),
+            shape = shape,
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+        ) {
+            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        }
+    } else {
+        OutlinedButton(
+            onClick = onClick,
+            modifier = modifier.height(height),
+            shape = shape,
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+        ) {
+            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        }
     }
 }
