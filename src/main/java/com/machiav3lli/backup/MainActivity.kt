@@ -2,6 +2,7 @@ package com.machiav3lli.backup
 
 import android.os.Bundle
 import android.view.WindowManager
+import android.widget.Toast
 import android.os.Environment
 import android.os.StatFs
 import androidx.activity.ComponentActivity
@@ -820,16 +821,17 @@ fun AppRoot() {
                     onTest = {
                         val target = CloudFactory.current()
                         if (target == null) {
-                            toast = "请先填写并保存云端配置"
+                            Toast.makeText(context, "请先填写并保存云端配置", Toast.LENGTH_SHORT).show()
                         } else {
                             scope.launch {
                                 val result = withContext(Dispatchers.IO) {
                                     runCatching { target.test() }
                                 }
-                                toast = result.fold(
+                                val text = result.fold(
                                     { it },
                                     { "测试失败：" + (it.message ?: "未知原因") }
                                 )
+                                Toast.makeText(context, text, Toast.LENGTH_LONG).show()
                             }
                         }
                     },

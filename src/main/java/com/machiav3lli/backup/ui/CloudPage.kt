@@ -1,5 +1,7 @@
 package com.machiav3lli.backup.ui
 
+import android.widget.Toast
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -44,7 +47,7 @@ fun CloudPage(
     var smbPass by remember { mutableStateOf(Prefs.smbPassword) }
     var smbDomain by remember { mutableStateOf(Prefs.smbDomain) }
     var cloudFolder by remember { mutableStateOf(Prefs.cloudFolder) }
-    var message by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
 
     fun save() {
         Prefs.cloudType = type
@@ -58,7 +61,7 @@ fun CloudPage(
         Prefs.smbPassword = smbPass
         Prefs.smbDomain = smbDomain
         Prefs.cloudFolder = cloudFolder.ifEmpty { "CloudBackup" }
-        message = "已保存"
+        Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
     }
 
     LazyColumn(
@@ -77,14 +80,6 @@ fun CloudPage(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                message?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                }
             }
         }
 
