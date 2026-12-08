@@ -184,8 +184,6 @@ fun AppRoot() {
             cloudLoading = false
             result.onSuccess { list ->
                 cloudBackups = list
-                toast = if (list.isEmpty()) "云端没有有效备份"
-                else "云端有 ${list.size} 份备份"
             }
             result.onFailure { toast = it.message ?: "读取云端备份失败" }
         }
@@ -361,6 +359,108 @@ fun AppRoot() {
         ) {
             val mode = appsMode
             when {
+                mode != null -> AppsPage(
+                    apps = apps,
+                    restore = mode == 1,
+                    backups = backups,
+                    cloudBackups = cloudBackups,
+                    cloudLoading = cloudLoading,
+                    restoreSource = restoreSource,
+                    onRestoreSource = { source ->
+                        restoreSource = source
+                        if (source == SOURCE_CLOUD) loadCloudBackups()
+                    },
+                    busy = progress != null,
+                    onBack = { appsMode = null },
+                    onBackup = { selected, apk, data, toDevice, toCloud ->
+                        val where = when {
+                            toDevice && toCloud -> "both"
+                            toDevice            -> "device"
+                            else                -> "cloud"
+                        }
+                        val whereLabel = when (where) {
+                            "cloud" -> "云端"
+                            "both"  -> "设备 + 云端"
+                            else    -> "设备"
+                        }
+                        runTask(
+                            "备份 ${selected.size} 个应用（${contentLabel(apk, data)} → $whereLabel）"
+                        ) { log ->
+                            val dirError = Prefs.backupDirError(Prefs.backupDir)
+                            if (dirError != null) {
+                                log("错误：$dirError")
+                                log("请到 设置 → 备份目录 改成子目录，例如 /storage/emulated/0/backups")
+                                return@runTask
+                            }
+                            val cloud = if (where == "device") null else CloudFactory.current()
+                            if (where != "device" && cloud == null) {
+                                log("云端未配置，本次只备份到设备")
+                            }
+                            var ok = 0
+                            for ((index, app) in selected.withIndex()) {
+                                log("[${index + 1}/${selected.size}] ${app.label}")
+                                val result = BackupEngine.backup(
+                                    context, Prefs.backupDir, app, apk, data, log
+                                )
+                                val entry = result.getOrNull()
+                                if (entry == null) {
+                                    log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
+                                    continue
+                                }
+                                ok++
+                                if (cloud != null && where != "device") {
+                                    val uploaded = CloudSync.uploadEntry(
+                                        entry, cloud, File(context.cacheDir, "cloud_upload"), log
+                                    )
+                                    if (!uploaded) {
+                                        log("  已备份到设备，但上传云端失败")
+                                    } else if (where == "cloud") {
+                                        if (BackupEngine.delete(entry)) log("  已删除本地副本")
+                                    }
+                                }
+                            }
+                            if (cloud != null && where != "device") {
+                                CloudSync.publishIndex(Prefs.backupDir, cloud)
+                            }
+                            log("完成：成功 $ok / ${selected.size}")
+                        }
+                    },
+                    onRestore = { entries, apk, data ->
+                        runTask("还原 ${entries.size} 个应用（${contentLabel(apk, data)}）") { log ->
+                            val target = CloudFactory.current()
+                            var ok = 0
+                            for ((index, original) in entries.withIndex()) {
+                                log(
+                                    "[${index + 1}/${entries.size}] ${original.label}" +
+                                            if (original.remote) "（云端）" else ""
+                                )
+                                var item = original
+                                if (original.remote) {
+                                    if (target == null) {
+                                        log("  失败：云端未配置")
+                                        continue
+                                    }
+                                    val fetched = CloudRestore.fetch(
+                                        original,
+                                        File(context.cacheDir, "cloud_restore"),
+                                        target,
+                                        log
+                                    )
+                                    if (fetched == null) {
+                                        log("  失败：云端文件下载失败")
+                                        continue
+                                    }
+                                    item = fetched
+                                }
+                                val result = BackupEngine.restore(item, apk, data, log)
+                                if (result.isSuccess) ok++
+                                else log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
+                            }
+                            log("完成：成功 $ok / ${entries.size}")
+                        }
+                    }
+                )
+
                 showBackupSettings -> BackupSettingsPage(onBack = { showBackupSettings = false })
 
                 showBackups -> BackupsPage(
