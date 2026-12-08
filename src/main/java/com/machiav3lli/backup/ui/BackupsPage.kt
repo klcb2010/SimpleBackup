@@ -57,6 +57,7 @@ fun BackupsPage(
     onDeleteSelected: (List<BackupEngine.Entry>) -> Unit,
     restoreMode: Boolean = false,
     onRestoreSelected: (List<BackupEngine.Entry>, Boolean, Boolean) -> Unit = { _, _, _ -> },
+    title: String? = null,
 ) {
     var detail by remember { mutableStateOf<BackupEngine.Entry?>(null) }
     var askDelete by remember { mutableStateOf<List<BackupEngine.Entry>>(emptyList()) }
@@ -80,7 +81,7 @@ fun BackupsPage(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = when {
+                    text = title ?: when {
                         restoreMode -> "还原尚未安装"
                         deleteMode -> if (remote) "删除云端备份" else "删除本地备份"
                         else -> if (remote) "云端备份" else "本地备份"
@@ -119,6 +120,7 @@ fun BackupsPage(
                     Text(
                         text = when {
                             restoreMode -> "所有程序都已安装，无需还原。"
+                            title != null -> "没有应用已卸载的备份。"
                             remote -> "云端还没有有效的备份。"
                             else -> "还没有本地备份。回主页点「选择程序备份」。"
                         },
