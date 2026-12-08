@@ -58,7 +58,7 @@ android {
         variant.outputs.forEach { output ->
             output.outputFileName.set(
                 output.versionName.map { name ->
-                    "CloudBackup_${name}_${variant.buildType}.apk"
+                    "SimpleBackup_${name}_${variant.buildType}.apk"
                 }
             )
         }
