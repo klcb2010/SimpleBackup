@@ -332,10 +332,23 @@ object CloudSync {
         if (entries.isEmpty()) {
             return Result.failure(Exception("$root 里没有备份，看起来不是备份目录"))
         }
-        log("发现 ${entries.size} 份备份")
+        log("发现 ${entries.size} 份本地备份")
+
+        // compare with what is really on the cloud and only send what is missing,
+        // so a synced cloud is never uploaded again file by file
+        val cloudEntries = CloudCatalog.load(target, log).getOrDefault(emptyList())
+        val cloudKeys = cloudEntries.map { it.pkg to it.stamp }.toSet()
+        val missing = entries.filter { (it.pkg to it.stamp) !in cloudKeys }
+        log("云端已有 ${cloudEntries.size} 份，需要上传 ${missing.size} 份")
+        if (missing.isEmpty()) {
+            publishIndex(root, target)
+            return Result.success(Summary(0, 0L))
+        }
+
         var files = 0
         var bytes = 0L
-        for (entry in entries) {
+        for ((index, entry) in missing.withIndex()) {
+            log("[${index + 1}/${missing.size}] ${entry.pkg}/${entry.stamp}")
             val ok = uploadEntry(entry, target, cacheDir, log) {
                 files++
                 bytes += it
