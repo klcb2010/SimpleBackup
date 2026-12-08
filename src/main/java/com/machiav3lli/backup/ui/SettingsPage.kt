@@ -1,0 +1,224 @@
+package com.machiav3lli.backup.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.machiav3lli.backup.BuildConfig
+import com.machiav3lli.backup.Prefs
+
+@Composable
+fun SettingsPage(
+    backupDir: String,
+    appsCount: Int,
+    onPickDir: () -> Unit,
+    onOpenBackupSettings: () -> Unit,
+    onOpenLogs: () -> Unit,
+    onSaveDir: (String) -> Unit,
+    onUseDefaultDir: () -> Unit,
+    onClearAll: () -> Unit,
+    onRefresh: () -> Unit,
+) {
+    var dir by remember { mutableStateOf(backupDir) }
+    var apk by remember { mutableStateOf(Prefs.backupApk) }
+    var data by remember { mutableStateOf(Prefs.backupData) }
+    var system by remember { mutableStateOf(Prefs.includeSystem) }
+
+    LaunchedEffect(backupDir) {
+        dir = backupDir
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Column {
+                Text(
+                    text = "设置",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "备份内容、目录与信息",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        item {
+            SectionCard(title = "备份目录") {
+                OutlinedTextField(
+                    value = dir,
+                    onValueChange = { dir = it },
+                    label = { Text("路径") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onPickDir, modifier = Modifier.weight(1f)) {
+                        Text("选择")
+                    }
+                    OutlinedButton(onClick = { onSaveDir(dir) }, modifier = Modifier.weight(1f)) {
+                        Text("保存")
+                    }
+                    OutlinedButton(onClick = {
+                        onUseDefaultDir()
+                        dir = Prefs.backupDir
+                    }, modifier = Modifier.weight(1f)) {
+                        Text("恢复默认")
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "备份通过 root 写入，可以是任意路径（例如 /sdcard/backups）。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        item {
+            SectionCard(title = "应用备份") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "加密、压缩与还原选项",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = "加密应用数据 · 压缩级别 · 还原权限 · SSAID · 缓存 · 降级",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(onClick = onOpenBackupSettings) { Text("进入") }
+                }
+            }
+        }
+
+        item {
+            SectionCard(title = "备份内容") {
+                SwitchRow("备份 APK", apk) {
+                    apk = it
+                    Prefs.backupApk = it
+                    onRefresh()
+                }
+                SwitchRow("备份应用数据", data) {
+                    data = it
+                    Prefs.backupData = it
+                    onRefresh()
+                }
+                SwitchRow("列表中包含系统应用（共 $appsCount 项）", system) {
+                    system = it
+                    Prefs.includeSystem = it
+                    onRefresh()
+                }
+            }
+        }
+
+        item {
+            SectionCard(title = "云端") {
+                Text(
+                    text = Prefs.cloudSummary(),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "在底栏「云同步」里配置 WebDAV 或 SMB。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        item {
+            SectionCard(title = "日志") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "备份与还原日志",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = "自动清理：" + if (Prefs.logRetentionDays == 0) "永久保留"
+                            else "${Prefs.logRetentionDays} 天",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(onClick = onOpenLogs) { Text("查看") }
+                }
+            }
+        }
+
+        item {
+            SectionCard(title = "维护") {
+                TextButton(onClick = onClearAll) {
+                    Text("删除全部备份", color = MaterialTheme.colorScheme.error)
+                }
+                Text(
+                    text = "会清空上面那个备份目录里的所有内容。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        item {
+            SectionCard(title = "关于") {
+                Text(
+                    text = "云备份 " + BuildConfig.VERSION_NAME,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "还原不校验设备 ID。只要备份的加密特征与当前版本一致" +
+                            "（cipher=none，compression=gzip）就能直接还原；" +
+                            "不匹配时会明确提示原因。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}

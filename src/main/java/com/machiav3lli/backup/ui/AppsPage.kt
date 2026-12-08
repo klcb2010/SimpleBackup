@@ -1,0 +1,307 @@
+package com.machiav3lli.backup.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.machiav3lli.backup.AppEntry
+import com.machiav3lli.backup.BackupEngine
+
+const val SOURCE_LOCAL = 0
+const val SOURCE_CLOUD = 1
+const val SOURCE_BOTH = 2
+
+@Composable
+fun AppsPage(
+    apps: List<AppEntry>,
+    restore: Boolean,
+    backups: List<BackupEngine.Entry>,
+    cloudBackups: List<BackupEngine.Entry>,
+    cloudLoading: Boolean,
+    restoreSource: Int,
+    onRestoreSource: (Int) -> Unit,
+    onRefreshCloud: () -> Unit,
+    busy: Boolean,
+    onBack: () -> Unit,
+    onBackup: (List<AppEntry>) -> Unit,
+    onRestore: (List<BackupEngine.Entry>) -> Unit,
+) {
+    val sourceEntries = remember(backups, cloudBackups, restoreSource) {
+        when (restoreSource) {
+            SOURCE_CLOUD -> cloudBackups
+            SOURCE_BOTH  -> backups + cloudBackups
+            else         -> backups
+        }
+    }
+    val latestBackups = remember(sourceEntries) {
+        sourceEntries.groupBy { it.pkg }
+            .mapNotNull { (_, list) -> list.maxByOrNull { it.time } }
+            .sortedBy { it.label.lowercase() }
+    }
+    var query by remember { mutableStateOf("") }
+    // only *unchecked* keys are stored: everything is selected by default and a
+    // tap is always reflected immediately, no matter what the list state is
+    val unchecked = remember { mutableStateMapOf<String, Boolean>() }
+
+    fun isChecked(key: String): Boolean = unchecked[key] != true
+
+    fun setChecked(key: String, checked: Boolean) {
+        if (checked) unchecked.remove(key) else unchecked[key] = true
+    }
+
+    val filteredApps = apps.filter {
+        query.isEmpty() ||
+                it.label.contains(query, true) || it.pkg.contains(query, true)
+    }
+    val filteredBackups = latestBackups.filter {
+        query.isEmpty() ||
+                it.label.contains(query, true) || it.pkg.contains(query, true)
+    }
+
+    val selectedApps = apps.filter { isChecked(it.pkg) }
+    val selectedBackups = latestBackups.filter { isChecked(it.dir) }
+    val total = if (restore) latestBackups.size else apps.size
+    val selectedCount = if (restore) selectedBackups.size else selectedApps.size
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "返回")
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (restore) "选择要还原的应用" else "选择要备份的应用",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "已选 $selectedCount / $total",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            TextButton(onClick = {
+                val allSelected = selectedCount == total && total > 0
+                if (allSelected) {
+                    if (restore) latestBackups.forEach { unchecked[it.dir] = true }
+                    else apps.forEach { unchecked[it.pkg] = true }
+                } else {
+                    unchecked.clear()
+                }
+            }) { Text(if (selectedCount == total && total > 0) "反选" else "全选") }
+        }
+
+        if (restore) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SourceButton("本地", restoreSource == SOURCE_LOCAL) {
+                    onRestoreSource(SOURCE_LOCAL)
+                }
+                SourceButton("云端", restoreSource == SOURCE_CLOUD) {
+                    onRestoreSource(SOURCE_CLOUD)
+                }
+                SourceButton("两者", restoreSource == SOURCE_BOTH) {
+                    onRestoreSource(SOURCE_BOTH)
+                }
+            }
+            if (restoreSource != SOURCE_LOCAL) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (cloudLoading) "正在读取云端备份…"
+                        else "云端备份：${cloudBackups.size} 份",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onRefreshCloud, enabled = !cloudLoading) {
+                        Text("刷新云端")
+                    }
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            label = { Text("搜索") },
+            singleLine = true,
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Filled.Clear, contentDescription = "清空")
+                    }
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        )
+
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+        ) {
+            if (restore) {
+                if (filteredBackups.isEmpty()) {
+                    item {
+                        Text(
+                            text = if (restoreSource == SOURCE_CLOUD)
+                                "云端还没有可还原的备份（先在「云同步」里同步一次）。"
+                            else "还没有可还原的备份。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+                items(filteredBackups, key = { it.dir }) { entry ->
+                    SelectRow(
+                        title = entry.label,
+                        subtitle = entry.pkg + " · " + entry.versionName +
+                                " · " + formatTime(entry.time) +
+                                " · " + (if (entry.remote) "云端" else "本地") +
+                                (if (entry.hasApk) " · APK" else "") +
+                                (if (entry.hasData) " · 数据" else ""),
+                        checked = isChecked(entry.dir),
+                        onToggle = { setChecked(entry.dir, it) }
+                    )
+                }
+            } else {
+                if (filteredApps.isEmpty()) {
+                    item {
+                        Text(
+                            text = "没有应用（可能还没给 root，或过滤掉了系统应用）。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+                items(filteredApps, key = { it.pkg }) { app ->
+                    SelectRow(
+                        title = app.label,
+                        subtitle = app.pkg + " · " + app.versionName,
+                        checked = isChecked(app.pkg),
+                        onToggle = { setChecked(app.pkg, it) }
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = {
+                    if (restore) onRestore(selectedBackups) else onBackup(selectedApps)
+                },
+                enabled = !busy && selectedCount > 0,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    if (restore) "还原选中（$selectedCount）"
+                    else "备份选中（$selectedCount）"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourceButton(label: String, selected: Boolean, onClick: () -> Unit) {
+    if (selected) {
+        Button(onClick = onClick) { Text(label) }
+    } else {
+        OutlinedButton(onClick = onClick) { Text(label) }
+    }
+}
+
+@Composable
+private fun SelectRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .toggleable(value = checked, role = Role.Checkbox, onValueChange = onToggle)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null)
+        Spacer(Modifier.width(4.dp))
+        Box(modifier = Modifier.weight(1f)) {
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}

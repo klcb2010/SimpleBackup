@@ -1,0 +1,454 @@
+package com.machiav3lli.backup
+
+import android.content.Context
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import javax.crypto.Cipher
+import javax.crypto.CipherInputStream
+import javax.crypto.CipherOutputStream
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * Backup format of this app (root based):
+ *
+ *   <root>/<package>/<yyyy-MM-dd-HH-mm-ss>/
+ *       info.json        -> metadata + storage signature
+ *       apk/<name>.apk   -> base + split apks
+ *       data.tar.gz      -> /data/data/<package>, tar | gzip
+ *       data.tar.gz.enc  -> same, AES-256-GCM encrypted (optional)
+ *       ssaid.txt        -> the package's settings_ssaid.xml entry (optional)
+ *
+ * Restoring only checks the storage signature written in info.json. There is no
+ * device id, no account and no other coupling to the phone that made it.
+ */
+object BackupEngine {
+    const val CIPHER_NONE = "none"
+    const val CIPHER_AES = "aes-256-gcm"
+    const val COMPRESSION_GZIP = "gzip"
+
+    private const val INFO = "info.json"
+    private const val APK_DIR = "apk"
+    private const val DATA_FILE = "data.tar.gz"
+    private const val DATA_ENC_FILE = "data.tar.gz.enc"
+    private const val SSAID_FILE = "ssaid.txt"
+    private const val MAGIC = "CBA1"
+
+    data class Entry(
+        val pkg: String,
+        val label: String,
+        val dir: String,
+        val time: Long,
+        val hasApk: Boolean,
+        val hasData: Boolean,
+        val cipher: String,
+        val compression: String,
+        val versionName: String,
+        val sizeBytes: Long,
+        val dataFile: String = DATA_FILE,
+        val hasSsaid: Boolean = false,
+        val remote: Boolean = false,
+    ) {
+        val stamp: String get() = dir.substringAfterLast('/')
+        val signature: String get() = "cipher=$cipher, compression=$compression"
+    }
+
+    /* --------------------------------------------------------------- listing */
+
+    fun listBackups(root: String): List<Entry> {
+        if (root.isEmpty()) return emptyList()
+        val result = ArrayList<Entry>()
+        for (pkg in Shell.list(root)) {
+            if (pkg.startsWith(".") || pkg == "lost+found") continue
+            val pkgDir = "$root/$pkg"
+            for (stamp in Shell.list(pkgDir)) {
+                if (stamp.startsWith(".") || stamp == APK_DIR) continue
+                val dir = "$pkgDir/$stamp"
+                val raw = Shell.readText("$dir/$INFO") ?: continue
+                parse(raw, dir)?.let { result.add(it) }
+            }
+        }
+        return result.sortedByDescending { it.time }
+    }
+
+    private fun parse(raw: String, dir: String): Entry? = try {
+        val json = JSONObject(raw)
+        Entry(
+            pkg = json.optString("package"),
+            label = json.optString("label"),
+            dir = dir,
+            time = json.optLong("time"),
+            hasApk = json.optBoolean("apk"),
+            hasData = json.optBoolean("data"),
+            cipher = json.optString("cipher", CIPHER_NONE),
+            compression = json.optString("compression", COMPRESSION_GZIP),
+            versionName = json.optString("versionName"),
+            sizeBytes = json.optLong("size"),
+            dataFile = json.optString("dataFile", DATA_FILE),
+            hasSsaid = json.optBoolean("ssaid"),
+        ).takeIf { it.pkg.isNotEmpty() }
+    } catch (t: Throwable) {
+        null
+    }
+
+    /* ---------------------------------------------------------------- backup */
+
+    fun backup(
+        context: Context,
+        root: String,
+        app: AppEntry,
+        doApk: Boolean,
+        doData: Boolean,
+        log: (String) -> Unit,
+    ): Result<Entry> {
+        if (root.isEmpty()) return Result.failure(Exception("备份目录未设置"))
+        if (!doApk && !doData) return Result.failure(Exception("没有选择备份内容"))
+        if (!Shell.rootAvailable()) return Result.failure(Exception("未获取到 root 权限"))
+        if (!Shell.mkdirs(root)) return Result.failure(Exception("无法创建备份根目录：$root"))
+
+        val stamp = SimpleDateFormat("yyyy-MM-dd-HH-mm-ss", Locale.US).format(Date())
+        val dir = "$root/${app.pkg}/$stamp"
+        if (!Shell.mkdirs(dir)) return Result.failure(Exception("无法创建备份目录：$dir"))
+        log("目录：$dir")
+
+        var apkOk = false
+        if (doApk) {
+            log("复制 APK…")
+            val paths = Shell.run("pm path '${app.pkg}'").output.lines()
+                .map { it.trim() }
+                .filter { it.startsWith("package:") }
+                .map { it.removePrefix("package:") }
+            if (paths.isEmpty()) {
+                log("取不到 APK 路径，跳过 APK")
+            } else {
+                Shell.mkdirs("$dir/$APK_DIR")
+                val cmd = "cp -f " + paths.joinToString(" ") { "'$it'" } + " '$dir/$APK_DIR/'"
+                val copy = Shell.run(cmd, 600)
+                Shell.run("chmod -R 644 '$dir/$APK_DIR'/*.apk 2>/dev/null")
+                apkOk = copy.ok && Shell.list("$dir/$APK_DIR").any { it.endsWith(".apk") }
+                log(if (apkOk) "APK 已复制（${paths.size} 个）" else "APK 复制失败：${copy.output.take(200)}")
+            }
+        }
+
+        var dataOk = false
+        var dataFile = DATA_FILE
+        var cipher = CIPHER_NONE
+        if (doData) {
+            val dataDir = "/data/data/${app.pkg}"
+            if (!Shell.isDir(dataDir)) {
+                log("该应用没有数据目录，跳过数据")
+            } else {
+                val sizeKb = Shell.sizeKb(dataDir)
+                val limitMb = Prefs.dataSizeLimitMb
+                if (limitMb > 0 && sizeKb > limitMb * 1024L) {
+                    log("数据 ${sizeKb / 1024} MB 超过限制 ${limitMb} MB，跳过数据")
+                } else {
+                    val level = Prefs.compressionLevel
+                    log("打包数据（约 ${sizeKb / 1024} MB，gzip -$level）…")
+                    val exclude = if (Prefs.backupCache)
+                        "" else "--exclude=./cache --exclude=./code_cache"
+                    var pack = Shell.run(
+                        "cd '$dataDir' && tar -cf - $exclude . 2>/dev/null | gzip -$level > '$dir/$DATA_FILE'",
+                        3600
+                    )
+                    if ((!pack.ok || Shell.sizeKb("$dir/$DATA_FILE") <= 0) && exclude.isNotEmpty()) {
+                        log("排除缓存失败，改为完整打包")
+                        pack = Shell.run(
+                            "cd '$dataDir' && tar -cf - . 2>/dev/null | gzip -$level > '$dir/$DATA_FILE'",
+                            3600
+                        )
+                    }
+                    dataOk = pack.ok && Shell.sizeKb("$dir/$DATA_FILE") > 0
+                    if (!dataOk) {
+                        log("数据打包失败：${pack.output.take(200)}")
+                    } else {
+                        Shell.run("chmod 644 '$dir/$DATA_FILE'")
+                        log("数据已打包（${Shell.sizeKb("$dir/$DATA_FILE")} KB）")
+                        if (Prefs.encryptData) {
+                            if (Prefs.encryptPassword.isEmpty()) {
+                                log("已开启加密但没有设置密码，本次未加密")
+                            } else {
+                                val plain = File(dir, DATA_FILE)
+                                val encrypted = File(dir, DATA_ENC_FILE)
+                                val ok = runCatching {
+                                    encryptFile(plain, encrypted, Prefs.encryptPassword)
+                                    true
+                                }.getOrDefault(false)
+                                if (ok && encrypted.length() > 0) {
+                                    plain.delete()
+                                    dataFile = DATA_ENC_FILE
+                                    cipher = CIPHER_AES
+                                    log("数据已加密（AES-256-GCM）")
+                                } else {
+                                    log("加密失败，保留未加密数据包")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        var ssaidOk = false
+        if (doData && Prefs.restoreSsaid) {
+            val out = Shell.run(
+                "grep -o '<package name=\"${app.pkg}\"[^>]*>' /data/system/users/0/settings_ssaid.xml 2>/dev/null",
+                60
+            )
+            val line = out.output.trim()
+            if (line.isNotEmpty()) {
+                ssaidOk = Shell.writeText("$dir/$SSAID_FILE", line + "\n")
+                log(if (ssaidOk) "已保存 SSAID" else "SSAID 保存失败")
+            } else {
+                log("该应用没有 SSAID 记录")
+            }
+        }
+
+        val size = Shell.sizeKb(dir) * 1024L
+        val info = JSONObject().apply {
+            put("package", app.pkg)
+            put("label", app.label)
+            put("versionName", app.versionName)
+            put("versionCode", app.versionCode)
+            put("time", System.currentTimeMillis())
+            put("apk", apkOk)
+            put("data", dataOk)
+            put("cipher", cipher)
+            put("compression", COMPRESSION_GZIP)
+            put("dataFile", dataFile)
+            put("ssaid", ssaidOk)
+            put("size", size)
+            put("device", android.os.Build.MODEL)
+        }
+        Shell.writeText("$dir/$INFO", info.toString(2))
+        Shell.run("chmod -R 644 '$dir'/*.json '$dir'/*.txt 2>/dev/null")
+
+        if (!apkOk && !dataOk) {
+            Shell.delete(dir)
+            return Result.failure(Exception("备份失败：APK 与数据都没有成功"))
+        }
+        return Result.success(
+            Entry(
+                pkg = app.pkg,
+                label = app.label,
+                dir = dir,
+                time = info.optLong("time"),
+                hasApk = apkOk,
+                hasData = dataOk,
+                cipher = cipher,
+                compression = COMPRESSION_GZIP,
+                versionName = app.versionName,
+                sizeBytes = size,
+                dataFile = dataFile,
+                hasSsaid = ssaidOk,
+            )
+        )
+    }
+
+    /* --------------------------------------------------------------- restore */
+
+    fun restore(
+        entry: Entry,
+        doApk: Boolean,
+        doData: Boolean,
+        log: (String) -> Unit,
+    ): Result<Unit> {
+        // only the storage signature matters - never the device that made it
+        if (entry.cipher != CIPHER_NONE && entry.cipher != CIPHER_AES) {
+            return Result.failure(Exception("备份使用了 ${entry.cipher} 加密，当前版本无法解密"))
+        }
+        if (entry.compression != COMPRESSION_GZIP) {
+            return Result.failure(Exception("备份使用了 ${entry.compression} 压缩，当前版本不支持"))
+        }
+        if (entry.cipher == CIPHER_AES && Prefs.encryptPassword.isEmpty()) {
+            return Result.failure(
+                Exception("该备份已加密，请先在 设置 → 应用备份 里填写备份时用的密码")
+            )
+        }
+        if (!doApk && !doData) return Result.failure(Exception("没有选择还原内容"))
+        if (!Shell.rootAvailable()) return Result.failure(Exception("未获取到 root 权限"))
+
+        if (doApk && entry.hasApk) {
+            log("安装 APK…")
+            val apks = Shell.list("${entry.dir}/$APK_DIR").filter { it.endsWith(".apk") }
+            if (apks.isEmpty()) {
+                log("备份里没有 APK 文件")
+            } else {
+                // pm install runs inside system_server, which cannot read files on
+                // /storage/emulated (fuse) - stage them in /data/local/tmp first.
+                val stage = "/data/local/tmp/cb_restore_${entry.pkg.replace('.', '_')}"
+                Shell.run("rm -rf '$stage' && mkdir -p '$stage'")
+                Shell.run("cp -f '${entry.dir}/$APK_DIR'/*.apk '$stage'/ 2>/dev/null")
+                Shell.run("chmod 644 '$stage'/*.apk 2>/dev/null")
+                Shell.run("chown root:shell '$stage'/*.apk 2>/dev/null")
+                val staged = Shell.list(stage).filter { it.endsWith(".apk") }
+                if (staged.isEmpty()) {
+                    Shell.run("rm -rf '$stage'")
+                    return Result.failure(Exception("无法把 APK 复制到 /data/local/tmp"))
+                }
+                val downgrade = if (Prefs.allowDowngrade) "-d" else ""
+                val cmd = if (staged.size == 1)
+                    "pm install -r $downgrade -t '$stage/${staged[0]}'"
+                else
+                    "pm install-multiple -r $downgrade -t " + staged.joinToString(" ") {
+                        "'$stage/$it'"
+                    }
+                var install = Shell.run(cmd, 900)
+                var output = install.output.trim()
+                if (!install.ok && !output.contains("Success")) {
+                    log("改用流式安装…")
+                    val size = Shell.run("stat -c %s '$stage/${staged[0]}'").output.trim()
+                    if (staged.size == 1 && size.isNotEmpty()) {
+                        install = Shell.run(
+                            "cat '$stage/${staged[0]}' | pm install -r $downgrade -t -S $size",
+                            900
+                        )
+                        output = install.output.trim()
+                    }
+                }
+                Shell.run("rm -rf '$stage'")
+                log(output.take(600))
+                if (!install.ok && !output.contains("Success")) {
+                    return Result.failure(Exception("APK 安装失败：${output.take(200)}"))
+                }
+            }
+        }
+
+        if (doData && entry.hasData) {
+            log("还原数据…")
+            Shell.run("am force-stop '${entry.pkg}'")
+            val target = "/data/data/${entry.pkg}"
+            Shell.mkdirs(target)
+
+            var workFile = "${entry.dir}/${entry.dataFile}"
+            var decrypted: File? = null
+            if (entry.cipher == CIPHER_AES) {
+                log("解密数据…")
+                val out = File(entry.dir, "data.decrypted.tar.gz")
+                val ok = runCatching {
+                    decryptFile(File(workFile), out, Prefs.encryptPassword)
+                }.getOrDefault(false)
+                if (!ok) {
+                    return Result.failure(Exception("解密失败：密码不正确或文件损坏"))
+                }
+                workFile = out.absolutePath
+                decrypted = out
+            }
+
+            val unpack = Shell.run(
+                "gzip -dc '$workFile' | tar -xf - -C '$target'",
+                3600
+            )
+            decrypted?.delete()
+            if (!unpack.ok) {
+                return Result.failure(Exception("数据解包失败：${unpack.output.take(200)}"))
+            }
+
+            if (Prefs.restorePermissions) {
+                val owner = Shell.run("stat -c %u:%g '$target'").output.trim()
+                if (owner.contains(":")) Shell.run("chown -R $owner '$target'")
+                log("已还原运行权限")
+            }
+            if (Prefs.restoreSpecial) {
+                Shell.run("restorecon -R '$target' 2>/dev/null")
+                Shell.run("chmod 771 '$target' 2>/dev/null")
+                log("已还原特殊权限与 SELinux 上下文")
+            }
+            log("数据已还原")
+
+            if (Prefs.restoreSsaid && entry.hasSsaid) {
+                restoreSsaid(entry, log)
+            }
+        }
+
+        return Result.success(Unit)
+    }
+
+    fun delete(entry: Entry): Boolean = Shell.delete(entry.dir)
+
+    /* ----------------------------------------------------------------- ssid */
+
+    private fun restoreSsaid(entry: Entry, log: (String) -> Unit) {
+        val ssaid = Shell.readText("${entry.dir}/$SSAID_FILE")?.trim().orEmpty()
+        if (ssaid.isEmpty()) {
+            log("没有保存的 SSAID，跳过")
+            return
+        }
+        val pkg = entry.pkg
+        val scriptPath = "/data/local/tmp/cb_ssaid_${pkg.replace('.', '_')}.sh"
+        val script = buildString {
+            appendLine("F=/data/system/users/0/settings_ssaid.xml")
+            appendLine("[ -f \"\$F\" ] || { echo nosettings; exit 1; }")
+            appendLine("LINE='$ssaid'")
+            appendLine("cp -f \"\$F\" \"\$F.cbbak\"")
+            appendLine("grep -v 'name=\"$pkg\"' \"\$F\" > \"\$F.new\" || cp -f \"\$F\" \"\$F.new\"")
+            appendLine("awk -v line=\"\$LINE\" '{ if (\$0 ~ /<\\/settings>/) print line; print }' \"\$F.new\" > \"\$F.awk\"")
+            appendLine("mv -f \"\$F.awk\" \"\$F\"")
+            appendLine("rm -f \"\$F.new\"")
+            appendLine("chmod 660 \"\$F\"; chown system:system \"\$F\" 2>/dev/null; restorecon \"\$F\" 2>/dev/null")
+            appendLine("echo done")
+        }
+        Shell.writeText(scriptPath, script)
+        val result = Shell.run("sh '$scriptPath'", 120)
+        Shell.delete(scriptPath)
+        if (result.output.contains("done")) {
+            log("SSAID 已写入，重启设备后生效")
+        } else {
+            log("SSAID 还原失败：${result.output.take(200)}")
+        }
+    }
+
+    /* ------------------------------------------------------------ encryption */
+
+    private fun deriveKey(password: String, salt: ByteArray): ByteArray {
+        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val spec = PBEKeySpec(password.toCharArray(), salt, 120_000, 256)
+        return factory.generateSecret(spec).encoded
+    }
+
+    private fun encryptFile(source: File, target: File, password: String) {
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(deriveKey(password, salt), "AES"))
+        FileOutputStream(target).use { out ->
+            out.write(MAGIC.toByteArray())
+            out.write(salt)
+            out.write(cipher.iv)
+            CipherOutputStream(out, cipher).use { cos ->
+                FileInputStream(source).use { input -> input.copyTo(cos, 256 * 1024) }
+            }
+        }
+    }
+
+    private fun decryptFile(source: File, target: File, password: String): Boolean = try {
+        FileInputStream(source).use { input ->
+            val magic = ByteArray(4)
+            require(input.read(magic) == 4 && String(magic) == MAGIC) { "bad header" }
+            val salt = ByteArray(16)
+            require(input.read(salt) == 16) { "bad salt" }
+            val iv = ByteArray(12)
+            require(input.read(iv) == 12) { "bad iv" }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                SecretKeySpec(deriveKey(password, salt), "AES"),
+                GCMParameterSpec(128, iv)
+            )
+            CipherInputStream(input, cipher).use { cis ->
+                FileOutputStream(target).use { out -> cis.copyTo(out, 256 * 1024) }
+            }
+        }
+        target.length() > 0
+    } catch (t: Throwable) {
+        runCatching { target.delete() }
+        false
+    }
+}

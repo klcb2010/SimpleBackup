@@ -1,0 +1,240 @@
+package com.machiav3lli.backup.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.machiav3lli.backup.Prefs
+
+private val COMPRESSION_OPTIONS = listOf(1 to "最快", 6 to "标准", 9 to "最高")
+private val SIZE_LIMITS = listOf(0 to "无限制", 50 to "50 MB", 100 to "100 MB", 500 to "500 MB", 1024 to "1 GB")
+
+@Composable
+fun BackupSettingsPage(onBack: () -> Unit) {
+    var encrypt by remember { mutableStateOf(Prefs.encryptData) }
+    var password by remember { mutableStateOf(Prefs.encryptPassword) }
+    var level by remember { mutableStateOf(Prefs.compressionLevel) }
+    var perms by remember { mutableStateOf(Prefs.restorePermissions) }
+    var special by remember { mutableStateOf(Prefs.restoreSpecial) }
+    var ssaid by remember { mutableStateOf(Prefs.restoreSsaid) }
+    var limit by remember { mutableStateOf(Prefs.dataSizeLimitMb) }
+    var cache by remember { mutableStateOf(Prefs.backupCache) }
+    var downgrade by remember { mutableStateOf(Prefs.allowDowngrade) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "返回")
+            }
+            Text(
+                text = "应用备份",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                SectionCard(title = "加密与压缩") {
+                    SwitchRow(
+                        "加密应用数据备份",
+                        "默认使用 AES-256-GCM 加密",
+                        encrypt
+                    ) {
+                        encrypt = it
+                        Prefs.encryptData = it
+                    }
+                    if (encrypt) {
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = {
+                                password = it
+                                Prefs.encryptPassword = it
+                            },
+                            label = { Text("加密密码") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "还原加密备份时要用同一个密码；密码丢了备份就打不开。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text("压缩级别", style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        COMPRESSION_OPTIONS.forEach { (value, label) ->
+                            if (level == value) {
+                                Button(
+                                    onClick = {
+                                        level = value
+                                        Prefs.compressionLevel = value
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text(label) }
+                            } else {
+                                OutlinedButton(
+                                    onClick = {
+                                        level = value
+                                        Prefs.compressionLevel = value
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text(label) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    text = "应用数据",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+                )
+            }
+
+            item {
+                SectionCard {
+                    SwitchRow(
+                        "还原运行权限",
+                        "还原已备份文件的属主与权限",
+                        perms
+                    ) {
+                        perms = it
+                        Prefs.restorePermissions = it
+                    }
+                    SwitchRow(
+                        "还原特殊权限和附加数据",
+                        "SELinux 上下文与数据目录权限",
+                        special
+                    ) {
+                        special = it
+                        Prefs.restoreSpecial = it
+                    }
+                    SwitchRow(
+                        "还原应用 SSAID（Android 8.0 及以上）",
+                        "还原每个应用的 Android 设备 ID，设备 ID 变了导致还原异常时有用。" +
+                                "\n注意：启用后，还原这类应用需要重启设备才能生效。",
+                        ssaid
+                    ) {
+                        ssaid = it
+                        Prefs.restoreSsaid = it
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("为应用程序数据备份设置大小限制", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = "超过限制的应用只备份 APK，不备份数据",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SIZE_LIMITS.forEach { (mb, label) ->
+                            if (limit == mb) {
+                                Button(
+                                    onClick = {
+                                        limit = mb
+                                        Prefs.dataSizeLimitMb = mb
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text(label, style = MaterialTheme.typography.labelSmall) }
+                            } else {
+                                OutlinedButton(
+                                    onClick = {
+                                        limit = mb
+                                        Prefs.dataSizeLimitMb = mb
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text(label, style = MaterialTheme.typography.labelSmall) }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    SwitchRow(
+                        "备份应用缓存",
+                        "应用缓存一般不需要备份，需要时再打开",
+                        cache
+                    ) {
+                        cache = it
+                        Prefs.backupCache = it
+                    }
+                    SwitchRow(
+                        "无需卸载即可降级应用",
+                        "使用 pm install -d 在已安装的应用上降级",
+                        downgrade
+                    ) {
+                        downgrade = it
+                        Prefs.allowDowngrade = it
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    label: String,
+    summary: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = label, style = MaterialTheme.typography.bodyMedium)
+            if (summary.isNotEmpty()) {
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}

@@ -1,0 +1,447 @@
+package com.machiav3lli.backup
+
+import jcifs.CIFSContext
+import jcifs.context.BaseContext
+import jcifs.config.PropertyConfiguration
+import jcifs.smb.NtlmPasswordAuthenticator
+import jcifs.smb.SmbFile
+import okhttp3.Credentials
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.Properties
+import java.util.concurrent.TimeUnit
+
+/**
+ * Cloud backends. Only one backend can be active at a time (WebDAV or SMB).
+ */
+interface CloudTarget {
+    /** Throws on failure, returns a human readable result on success. */
+    fun test(): String
+
+    fun upload(remoteRelative: String, data: ByteArray)
+
+    fun ensureDir(remoteRelative: String)
+
+    /** Lists a remote directory (empty list when it does not exist). */
+    fun list(remoteRelative: String): List<CloudNode>
+
+    /** Reads a remote file, null when it does not exist / cannot be read. */
+    fun read(remoteRelative: String): ByteArray?
+}
+
+data class CloudNode(val name: String, val isDir: Boolean)
+
+/* ------------------------------------------------------------------ WebDAV */
+
+class WebDavTarget(
+    baseUrl: String,
+    private val user: String,
+    private val password: String,
+) : CloudTarget {
+    private val base: String = baseUrl.trim().let {
+        val withScheme = if (it.startsWith("http://") || it.startsWith("https://")) it
+        else "http://$it"
+        withScheme.trimEnd('/')
+    }
+
+    private val basePath: String =
+        runCatching { java.net.URI(base).path ?: "" }.getOrDefault("")
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(120, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
+    private fun newRequest(method: String, path: String, body: okhttp3.RequestBody?): Request {
+        val url = base + "/" + path.trim('/')
+        val builder = Request.Builder().url(url).method(method, body)
+        if (user.isNotEmpty() || password.isNotEmpty()) {
+            builder.header("Authorization", Credentials.basic(user, password))
+        }
+        return builder.build()
+    }
+
+    override fun test(): String {
+        val request = newRequest("PROPFIND", "", ByteArray(0).toRequestBody(null))
+            .newBuilder()
+            .header("Depth", "0")
+            .build()
+        val response = runCatching { client.newCall(request).execute() }
+            .getOrElse { throw Exception("无法连接：${it.message}") }
+        response.use {
+            return when (it.code) {
+                200, 207 -> "连接成功（WebDAV ${it.code}）"
+                301, 302 -> "服务器要求跳转到 ${it.header("Location") ?: "?"}，请直接填写最终地址"
+                401 -> throw Exception("认证失败（401），请检查用户名/密码")
+                403 -> throw Exception("无访问权限（403）")
+                404 -> throw Exception("路径不存在（404），请检查地址")
+                405 -> throw Exception("服务器不接受 WebDAV（405）")
+                else -> throw Exception("HTTP ${it.code} ${it.message}")
+            }
+        }
+    }
+
+    override fun list(remoteRelative: String): List<CloudNode> {
+        val request = newRequest("PROPFIND", remoteRelative, ByteArray(0).toRequestBody(null))
+            .newBuilder()
+            .header("Depth", "1")
+            .build()
+        val response = runCatching { client.newCall(request).execute() }
+            .getOrElse { throw Exception("列目录失败：${it.message}") }
+        val body = response.use {
+            if (it.code !in listOf(200, 207)) throw Exception("列目录失败：HTTP ${it.code}")
+            it.body?.string() ?: ""
+        }
+        val self = (basePath.trimEnd('/') + "/" + remoteRelative.trim('/')).trimEnd('/')
+        val regex = Regex("<(?:[A-Za-z0-9]+:)?href[^>]*>([^<]+)</(?:[A-Za-z0-9]+:)?href>")
+        return regex.findAll(body).mapNotNull { match ->
+            val raw = match.groupValues[1].trim()
+            val decoded = runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }
+                .getOrDefault(raw)
+            val isDir = decoded.endsWith("/")
+            val trimmed = decoded.trimEnd('/')
+            if (trimmed.isEmpty() || trimmed == self) return@mapNotNull null
+            val name = trimmed.substringAfterLast('/')
+            if (name.isEmpty()) null else CloudNode(name, isDir)
+        }.toList()
+    }
+
+    override fun read(remoteRelative: String): ByteArray? {
+        val request = newRequest("GET", remoteRelative, null)
+        val response = runCatching { client.newCall(request).execute() }.getOrNull()
+            ?: return null
+        return response.use {
+            if (it.code in listOf(200, 206)) it.body?.bytes() else null
+        }
+    }
+
+    override fun ensureDir(remoteRelative: String) {
+        val segments = remoteRelative.trim('/').split('/').filter { it.isNotEmpty() }
+        var current = ""
+        for (segment in segments) {
+            current = if (current.isEmpty()) segment else "$current/$segment"
+            val request = newRequest("MKCOL", current, null)
+            val response = runCatching { client.newCall(request).execute() }
+                .getOrElse { throw Exception("创建目录失败：${it.message}") }
+            response.use {
+                // 405 = already exists, 409 = parent missing (we create parents first)
+                if (it.code !in listOf(200, 201, 204, 301, 405)) {
+                    throw Exception("创建目录 $current 失败：HTTP ${it.code}")
+                }
+            }
+        }
+    }
+
+    override fun upload(remoteRelative: String, data: ByteArray) {
+        val parent = remoteRelative.trim('/').substringBeforeLast('/', "")
+        if (parent.isNotEmpty()) ensureDir(parent)
+        val request = newRequest(
+            "PUT", remoteRelative,
+            data.toRequestBody("application/octet-stream".toMediaType())
+        )
+        val response = runCatching { client.newCall(request).execute() }
+            .getOrElse { throw Exception("上传失败：${it.message}") }
+        response.use {
+            if (it.code !in listOf(200, 201, 204)) {
+                throw Exception("上传 $remoteRelative 失败：HTTP ${it.code}")
+            }
+        }
+    }
+}
+
+/* --------------------------------------------------------------------- SMB */
+
+class SmbTarget(
+    private val host: String,
+    private val share: String,
+    private val basePath: String,
+    user: String,
+    password: String,
+    domain: String,
+) : CloudTarget {
+    private val context: CIFSContext = run {
+        val props = Properties().apply {
+            setProperty("jcifs.smb.client.minVersion", "SMB202")
+            setProperty("jcifs.smb.client.maxVersion", "SMB311")
+            setProperty("jcifs.smb.client.responseTimeout", "15000")
+            setProperty("jcifs.smb.client.connTimeout", "15000")
+        }
+        val base = BaseContext(PropertyConfiguration(props))
+        if (user.isNotEmpty() || password.isNotEmpty()) {
+            base.withCredentials(
+                NtlmPasswordAuthenticator(
+                    domain.trim(),
+                    user.trim(),
+                    password
+                )
+            )
+        } else {
+            base.withAnonymousCredentials()
+        }
+    }
+
+    private fun url(relative: String): String {
+        val cleanedHost = host.trim().removePrefix("smb://").trim('/')
+        val cleanedShare = share.trim('/')
+        val base = basePath.trim('/')
+        val rel = relative.trim('/')
+        val path = listOf(base, rel).filter { it.isNotEmpty() }.joinToString("/")
+        return "smb://$cleanedHost/$cleanedShare/" + if (path.isEmpty()) "" else "$path"
+    }
+
+    @Throws(Exception::class)
+    private fun dir(relative: String): SmbFile = SmbFile(url(relative).let {
+        if (it.endsWith("/")) it else "$it/"
+    }, context)
+
+    override fun test(): String {
+        val root = runCatching { dir("") }
+            .getOrElse { throw Exception("地址无效：${it.message}") }
+        try {
+            if (!root.exists()) {
+                root.mkdirs()
+                if (!root.exists()) throw Exception("无法访问或创建目录")
+            }
+            return "连接成功（SMB）"
+        } catch (t: Throwable) {
+            throw Exception("无法连接：${t.message}")
+        }
+    }
+
+    override fun ensureDir(remoteRelative: String) {
+        val target = dir(remoteRelative)
+        if (!target.exists()) {
+            runCatching { target.mkdirs() }
+        }
+        if (!target.exists()) throw Exception("无法创建云端目录：${url(remoteRelative)}")
+    }
+
+    override fun list(remoteRelative: String): List<CloudNode> {
+        val smbDir = runCatching { dir(remoteRelative) }.getOrNull() ?: return emptyList()
+        return runCatching {
+            smbDir.listFiles().map { CloudNode(it.name.trimEnd('/'), it.isDirectory) }
+        }.getOrDefault(emptyList())
+    }
+
+    override fun read(remoteRelative: String): ByteArray? = runCatching {
+        SmbFile(url(remoteRelative), context).inputStream.use { it.readBytes() }
+    }.getOrNull()
+
+    override fun upload(remoteRelative: String, data: ByteArray) {
+        val parent = remoteRelative.trim('/').substringBeforeLast('/', "")
+        if (parent.isNotEmpty()) ensureDir(parent)
+        val file = SmbFile(url(remoteRelative), context)
+        file.outputStream.use { it.write(data) }
+    }
+}
+
+/* ------------------------------------------------------------------ Camera */
+
+object CloudFactory {
+    fun current(): CloudTarget? = when (Prefs.cloudType) {
+        "webdav" -> if (Prefs.webdavUrl.isEmpty()) null
+        else WebDavTarget(Prefs.webdavUrl, Prefs.webdavUser, Prefs.webdavPassword)
+
+        "smb"    -> if (Prefs.smbHost.isEmpty() || Prefs.smbShare.isEmpty()) null
+        else SmbTarget(
+            Prefs.smbHost, Prefs.smbShare, Prefs.smbPath,
+            Prefs.smbUser, Prefs.smbPassword, Prefs.smbDomain
+        )
+
+        else     -> null
+    }
+
+    fun describe(): String = Prefs.cloudSummary()
+}
+
+/* ------------------------------------------------------ local -> cloud sync */
+
+object CloudSync {
+    data class Summary(val files: Int, val bytes: Long)
+
+    /**
+     * Uploads every file below [root] to the configured cloud folder.
+     * Files are read through the root shell so even directories the app cannot
+     * open directly (e.g. /sdcard/backups) are supported.
+     */
+    fun sync(root: String, target: CloudTarget, log: (String) -> Unit): Result<Summary> {
+        if (root.isEmpty()) return Result.failure(Exception("备份目录未设置"))
+        if (!Shell.isDir(root)) return Result.failure(Exception("备份目录不存在：$root"))
+        log("扫描本地备份…")
+        val listing = Shell.run(
+            "cd '$root' && find . -type f 2>/dev/null",
+            900
+        )
+        if (!listing.ok) return Result.failure(Exception("无法读取本地备份：${listing.output.take(200)}"))
+        val files = listing.output.lines()
+            .map { it.trim() }
+            .filter { it.startsWith("./") }
+            .map { it.removePrefix("./") }
+        if (files.isEmpty()) return Result.failure(Exception("本地没有可同步的备份文件"))
+
+        val cloudFolder = Prefs.cloudFolder.trim('/').ifEmpty { "CloudBackup" }
+        val created = HashSet<String>()
+        var done = 0
+        var bytes = 0L
+        for (relative in files) {
+            val remotePath = "$cloudFolder/$relative"
+            val data = Shell.readBytes("$root/$relative")
+            if (data == null) {
+                log("跳过（读不到）$relative")
+                continue
+            }
+            val parent = remotePath.substringBeforeLast('/', "")
+            if (parent.isNotEmpty() && created.add(parent)) {
+                runCatching { target.ensureDir(parent) }
+                    .onFailure { return Result.failure(Exception("创建云端目录失败：${it.message}")) }
+            }
+            runCatching { target.upload(remotePath, data) }
+                .onFailure { return Result.failure(Exception("上传 $relative 失败：${it.message}")) }
+            done++
+            bytes += data.size
+            log("↑ $relative (${data.size / 1024} KB)")
+        }
+        // publish the catalog so the restore screen can list cloud backups
+        runCatching {
+            target.upload("$cloudFolder/index.json", CloudCatalog.buildIndex(root, cloudFolder))
+        }
+        return Result.success(Summary(done, bytes))
+    }
+}
+
+/* -------------------------------------------------------- cloud catalogue */
+
+/**
+ * Lists the backups that live in the cloud. The app keeps a small index.json
+ * next to the backup folders; when it is missing (e.g. backups uploaded by an
+ * older build) the directory tree is walked instead.
+ */
+object CloudCatalog {
+    private const val INDEX = "index.json"
+
+    fun folder(): String = Prefs.cloudFolder.trim('/').ifEmpty { "CloudBackup" }
+
+    fun load(target: CloudTarget, log: (String) -> Unit): Result<List<BackupEngine.Entry>> = try {
+        val folder = folder()
+        val indexRaw = runCatching { target.read("$folder/$INDEX") }.getOrNull()
+        if (indexRaw != null) {
+            val parsed = parseIndex(indexRaw)
+            if (parsed.isNotEmpty()) {
+                log("云端索引：${parsed.size} 份备份")
+                return Result.success(parsed)
+            }
+        }
+        log("没有云端索引，遍历目录…")
+        val result = ArrayList<BackupEngine.Entry>()
+        for (pkgNode in target.list(folder)) {
+            if (!pkgNode.isDir) continue
+            for (stampNode in target.list("$folder/${pkgNode.name}")) {
+                if (!stampNode.isDir) continue
+                val dirRel = "$folder/${pkgNode.name}/${stampNode.name}"
+                val infoRaw = runCatching { target.read("$dirRel/info.json") }.getOrNull()
+                    ?: continue
+                parseInfo(String(infoRaw), dirRel)?.let { result.add(it) }
+            }
+        }
+        Result.success(result.sortedByDescending { it.time })
+    } catch (t: Throwable) {
+        Result.failure(Exception("读取云端备份失败：${t.message}"))
+    }
+
+    private fun parseIndex(raw: ByteArray): List<BackupEngine.Entry> = try {
+        val array = JSONArray(String(raw))
+        (0 until array.length()).mapNotNull { i ->
+            val obj = array.optJSONObject(i) ?: return@mapNotNull null
+            val dir = obj.optString("remoteDir")
+            if (dir.isEmpty()) null else entryOf(obj, dir)
+        }.sortedByDescending { it.time }
+    } catch (t: Throwable) {
+        emptyList()
+    }
+
+    private fun parseInfo(raw: String, dirRel: String): BackupEngine.Entry? = try {
+        entryOf(JSONObject(raw), dirRel)
+    } catch (t: Throwable) {
+        null
+    }
+
+    private fun entryOf(json: JSONObject, dirRel: String): BackupEngine.Entry? {
+        val pkg = json.optString("package")
+        if (pkg.isEmpty()) return null
+        return BackupEngine.Entry(
+            pkg = pkg,
+            label = json.optString("label"),
+            dir = dirRel,
+            time = json.optLong("time"),
+            hasApk = json.optBoolean("apk"),
+            hasData = json.optBoolean("data"),
+            cipher = json.optString("cipher", BackupEngine.CIPHER_NONE),
+            compression = json.optString("compression", BackupEngine.COMPRESSION_GZIP),
+            versionName = json.optString("versionName"),
+            sizeBytes = json.optLong("size"),
+            dataFile = json.optString("dataFile", "data.tar.gz"),
+            hasSsaid = json.optBoolean("ssaid"),
+            remote = true,
+        )
+    }
+
+    /** Index content uploaded next to the backups on every sync. */
+    fun buildIndex(root: String, folder: String): ByteArray {
+        val array = JSONArray()
+        for (entry in BackupEngine.listBackups(root)) {
+            val raw = Shell.readText("${entry.dir}/info.json") ?: continue
+            val obj = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+            obj.put("remoteDir", "$folder/${entry.pkg}/${entry.stamp}")
+            array.put(obj)
+        }
+        return array.toString().toByteArray()
+    }
+}
+
+/* ------------------------------------------------------- cloud -> restore */
+
+object CloudRestore {
+    /** Downloads one cloud backup into the app cache and returns a local entry. */
+    fun fetch(
+        entry: BackupEngine.Entry,
+        cacheRoot: File,
+        target: CloudTarget,
+        log: (String) -> Unit,
+    ): BackupEngine.Entry? {
+        val root = File(cacheRoot, "${entry.pkg}/${entry.stamp}")
+        root.deleteRecursively()
+        if (!root.mkdirs()) return null
+
+        fun save(name: String, bytes: ByteArray?) {
+            if (bytes == null) return
+            val file = File(root, name)
+            file.parentFile?.mkdirs()
+            runCatching { file.writeBytes(bytes) }
+        }
+
+        log("下载 info.json")
+        save("info.json", target.read("${entry.dir}/info.json"))
+        if (entry.hasData) {
+            log("下载 ${entry.dataFile}")
+            save(entry.dataFile, target.read("${entry.dir}/${entry.dataFile}"))
+        }
+        if (entry.hasApk) {
+            val nodes = runCatching { target.list("${entry.dir}/apk") }.getOrDefault(emptyList())
+            for (node in nodes) {
+                if (node.isDir) continue
+                log("下载 apk/${node.name}")
+                save("apk/${node.name}", target.read("${entry.dir}/apk/${node.name}"))
+            }
+        }
+        if (!File(root, "info.json").exists()) return null
+        return entry.copy(dir = root.absolutePath, remote = false)
+    }
+}

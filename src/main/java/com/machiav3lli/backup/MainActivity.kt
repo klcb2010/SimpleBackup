@@ -1,0 +1,551 @@
+package com.machiav3lli.backup
+
+import android.os.Bundle
+import android.os.Environment
+import android.os.StatFs
+import androidx.activity.ComponentActivity
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.machiav3lli.backup.ui.AppsPage
+import com.machiav3lli.backup.ui.CloudPage
+import com.machiav3lli.backup.ui.HomePage
+import com.machiav3lli.backup.ui.BackupSettingsPage
+import com.machiav3lli.backup.ui.BackupsPage
+import com.machiav3lli.backup.ui.LogPage
+import com.machiav3lli.backup.ui.SOURCE_CLOUD
+import com.machiav3lli.backup.ui.SOURCE_LOCAL
+import com.machiav3lli.backup.ui.SettingsPage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            CloudBackupTheme {
+                AppRoot()
+            }
+        }
+    }
+}
+
+@Composable
+fun CloudBackupTheme(content: @Composable () -> Unit) {
+    val colors = darkColorScheme(
+        primary = Color(0xFF3B82F6),
+        onPrimary = Color.White,
+        secondary = Color(0xFF22C55E),
+        background = Color(0xFF0B0F14),
+        onBackground = Color(0xFFE8EDF3),
+        surface = Color(0xFF121821),
+        onSurface = Color(0xFFE8EDF3),
+        surfaceVariant = Color(0xFF1B2430),
+        onSurfaceVariant = Color(0xFF9AA6B2),
+        error = Color(0xFFEF4444),
+    )
+    MaterialTheme(colorScheme = colors, content = content)
+}
+
+@Composable
+fun AppRoot() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var tab by remember { mutableStateOf(0) }
+    var appsMode by remember { mutableStateOf<Int?>(null) } // null: main, 0: backup, 1: restore
+    var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
+    var backups by remember { mutableStateOf<List<BackupEngine.Entry>>(emptyList()) }
+    var rootOk by remember { mutableStateOf<Boolean?>(null) }
+    var storage by remember { mutableStateOf(0L to 0L) }
+    var progress by remember { mutableStateOf<String?>(null) }
+    var toast by remember { mutableStateOf<String?>(null) }
+    var refreshKey by remember { mutableStateOf(0) }
+    var restoreSource by remember { mutableStateOf(SOURCE_LOCAL) }
+    var cloudBackups by remember { mutableStateOf<List<BackupEngine.Entry>>(emptyList()) }
+    var cloudLoading by remember { mutableStateOf(false) }
+    var showLogs by remember { mutableStateOf(false) }
+    var showBackupSettings by remember { mutableStateOf(false) }
+    var showBackups by remember { mutableStateOf(false) }
+    var logs by remember { mutableStateOf<List<Logging.Entry>>(emptyList()) }
+    var logDetail by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    LaunchedEffect(refreshKey) {
+        val loaded = withContext(Dispatchers.IO) {
+            HomeSnapshot(
+                apps = Apps.load(context, Prefs.includeSystem),
+                backups = BackupEngine.listBackups(Prefs.backupDir),
+                root = Shell.rootAvailable(),
+                storage = runCatching {
+                    val stat = StatFs(Environment.getExternalStorageDirectory().absolutePath)
+                    stat.availableBytes to stat.totalBytes
+                }.getOrDefault(0L to 0L),
+            )
+        }
+        apps = loaded.apps
+        backups = loaded.backups
+        rootOk = loaded.root
+        storage = loaded.storage
+    }
+
+    fun reload() {
+        refreshKey++
+    }
+
+    val dirPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            val path = treeUriToPath(context, uri)
+            if (path == null) {
+                toast = "这个位置无法转换成路径，请手动输入（例如 /sdcard/backups）"
+            } else {
+                Prefs.backupDir = path
+                if (Shell.rootAvailable()) Shell.mkdirs(path)
+                toast = "备份目录：" + path
+                reload()
+            }
+        }
+    }
+
+    fun loadCloudBackups() {
+        val target = CloudFactory.current()
+        if (target == null) {
+            toast = "还没有配置云端，请到「云同步」页配置"
+            return
+        }
+        if (cloudLoading) return
+        cloudLoading = true
+        progress = "读取云端备份列表…\n"
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                CloudCatalog.load(target) { line ->
+                    progress = (progress ?: "") + line + "\n"
+                }
+            }
+            cloudLoading = false
+            result.onSuccess { list ->
+                cloudBackups = list
+                toast = if (list.isEmpty()) "云端没有备份，先在「云同步」里同步一次"
+                else "云端有 ${list.size} 份备份"
+            }
+            result.onFailure { toast = it.message ?: "读取云端备份失败" }
+            progress = null
+        }
+    }
+
+    LaunchedEffect(appsMode, restoreSource) {
+        if (appsMode == 1 && restoreSource != SOURCE_LOCAL &&
+            cloudBackups.isEmpty() && !cloudLoading
+        ) {
+            loadCloudBackups()
+        }
+    }
+
+    fun runTask(title: String, block: (log: (String) -> Unit) -> Unit) {
+        if (progress != null) return
+        progress = title + "\n"
+        val logFile = Logging.begin(title)
+        scope.launch {
+            val log: (String) -> Unit = { line ->
+                progress = (progress ?: "") + line + "\n"
+                Logging.append(logFile, line)
+            }
+            val result = withContext(Dispatchers.IO) {
+                runCatching { block(log) }
+            }
+            result.exceptionOrNull()?.let { log("错误：" + (it.message ?: it.toString())) }
+            Logging.end(logFile)
+            if (logFile == null) {
+                log("注意：日志文件未能创建（" + (Logging.initError() ?: "未知原因") + "）")
+            }
+            logs = withContext(Dispatchers.IO) {
+                Logging.cleanup(Prefs.logRetentionDays)
+                Logging.list()
+            }
+            reload()
+        }
+    }
+
+    LaunchedEffect(showLogs) {
+        if (showLogs) logs = withContext(Dispatchers.IO) { Logging.list() }
+    }
+
+    fun backupAll() {
+        runTask("备份全部应用") { log ->
+            val targets = apps.filter { !(it.pkg == context.packageName) }
+            log("共 ${targets.size} 个应用")
+            var ok = 0
+            for ((index, app) in targets.withIndex()) {
+                log("[${index + 1}/${targets.size}] ${app.label}")
+                val result = BackupEngine.backup(
+                    context, Prefs.backupDir, app,
+                    Prefs.backupApk, Prefs.backupData, log
+                )
+                if (result.isSuccess) ok++ else log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
+            }
+            log("完成：成功 $ok / ${targets.size}")
+            progress = (progress ?: "") + "\n[点击关闭]"
+        }
+    }
+
+    val pendingProgress = progress
+    if (pendingProgress != null) {
+        AlertDialog(
+            onDismissRequest = { progress = null },
+            confirmButton = {
+                TextButton(onClick = { progress = null }) { Text("关闭") }
+            },
+            title = { Text("执行中") },
+            text = {
+                Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Text(
+                        text = pendingProgress,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        )
+    }
+
+    val currentToast = toast
+    if (currentToast != null) {
+        AlertDialog(
+            onDismissRequest = { toast = null },
+            confirmButton = { TextButton(onClick = { toast = null }) { Text("好") } },
+            title = { Text("提示") },
+            text = { Text(currentToast) }
+        )
+    }
+
+    val activity = context as? MainActivity
+    val currentDetail = logDetail
+    if (currentDetail != null) {
+        AlertDialog(
+            onDismissRequest = { logDetail = null },
+            confirmButton = {
+                TextButton(onClick = { logDetail = null }) { Text("关闭") }
+            },
+            title = { Text(currentDetail.first.removeSuffix(".log")) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = currentDetail.second,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        )
+    }
+
+    BackHandler {
+        when {
+            appsMode != null -> appsMode = null
+            showBackupSettings -> showBackupSettings = false
+            showBackups      -> showBackups = false
+            showLogs         -> showLogs = false
+            tab != 0         -> tab = 0
+            else             -> activity?.finish()
+        }
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            if (appsMode == null) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    NavigationBarItem(
+                        selected = tab == 0,
+                        onClick = { tab = 0 },
+                        icon = { Icon(Icons.Filled.Home, contentDescription = "主页") },
+                        label = { Text("主页") }
+                    )
+                    NavigationBarItem(
+                        selected = tab == 1,
+                        onClick = { tab = 1 },
+                        icon = { Icon(Icons.Filled.Refresh, contentDescription = "云同步") },
+                        label = { Text("云同步") }
+                    )
+                    NavigationBarItem(
+                        selected = tab == 2,
+                        onClick = { tab = 2 },
+                        icon = { Icon(Icons.Filled.Settings, contentDescription = "设置") },
+                        label = { Text("设置") }
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            val mode = appsMode
+            when {
+                showBackupSettings -> BackupSettingsPage(onBack = { showBackupSettings = false })
+
+                showBackups -> BackupsPage(
+                    backups = backups,
+                    busy = progress != null,
+                    onBack = { showBackups = false },
+                    onRestore = { entry ->
+                        runTask("还原 ${entry.label}") { log ->
+                            val result = BackupEngine.restore(
+                                entry, Prefs.backupApk, Prefs.backupData, log
+                            )
+                            result.exceptionOrNull()?.let { log("失败：" + (it.message ?: "")) }
+                        }
+                    },
+                    onDelete = { entry ->
+                        runTask("删除备份 ${entry.label}") { log ->
+                            if (BackupEngine.delete(entry)) log("已删除 ${entry.dir}")
+                            else log("删除失败：${entry.dir}")
+                        }
+                    }
+                )
+
+                showLogs -> LogPage(
+                    logs = logs,
+                    retentionDays = Prefs.logRetentionDays,
+                    onRetentionChange = { days ->
+                        Prefs.logRetentionDays = days
+                        Logging.cleanup(days)
+                        logs = Logging.list()
+                        toast = if (days == 0) "日志不自动清理" else "日志保留 $days 天"
+                    },
+                    onOpen = { entry -> logDetail = entry.name to Logging.read(entry.name) },
+                    onDelete = { entry ->
+                        Logging.delete(entry.name)
+                        logs = Logging.list()
+                        toast = "已删除该条日志"
+                    },
+                    onClear = {
+                        Logging.clear()
+                        logs = Logging.list()
+                        toast = "日志已清空"
+                    },
+                    onBack = { showLogs = false }
+                )
+
+                mode != null -> AppsPage(
+                    apps = apps,
+                    restore = mode == 1,
+                    backups = backups,
+                    cloudBackups = cloudBackups,
+                    cloudLoading = cloudLoading,
+                    restoreSource = restoreSource,
+                    onRestoreSource = { restoreSource = it },
+                    onRefreshCloud = { loadCloudBackups() },
+                    busy = progress != null,
+                    onBack = { appsMode = null },
+                    onBackup = { selected ->
+                        runTask("备份 ${selected.size} 个应用") { log ->
+                            var ok = 0
+                            for ((index, app) in selected.withIndex()) {
+                                log("[${index + 1}/${selected.size}] ${app.label}")
+                                val result = BackupEngine.backup(
+                                    context, Prefs.backupDir, app,
+                                    Prefs.backupApk, Prefs.backupData, log
+                                )
+                                if (result.isSuccess) ok++
+                                else log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
+                            }
+                            log("完成：成功 $ok / ${selected.size}")
+                        }
+                    },
+                    onRestore = { entries ->
+                        runTask("还原 ${entries.size} 个应用") { log ->
+                            val target = CloudFactory.current()
+                            var ok = 0
+                            for ((index, original) in entries.withIndex()) {
+                                log(
+                                    "[${index + 1}/${entries.size}] ${original.label}" +
+                                            if (original.remote) "（云端）" else ""
+                                )
+                                var entry = original
+                                if (original.remote) {
+                                    if (target == null) {
+                                        log("  失败：云端未配置")
+                                        continue
+                                    }
+                                    val fetched = CloudRestore.fetch(
+                                        original,
+                                        File(context.cacheDir, "cloud_restore"),
+                                        target,
+                                        log
+                                    )
+                                    if (fetched == null) {
+                                        log("  失败：云端文件下载失败")
+                                        continue
+                                    }
+                                    entry = fetched
+                                }
+                                val result = BackupEngine.restore(
+                                    entry, Prefs.backupApk, Prefs.backupData, log
+                                )
+                                if (result.isSuccess) ok++
+                                else log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
+                            }
+                            log("完成：成功 $ok / ${entries.size}")
+                        }
+                    }
+                )
+
+                tab == 0 -> HomePage(
+                    appsCount = apps.size,
+                    backups = backups,
+                    rootOk = rootOk,
+                    storage = storage,
+                    busy = progress != null,
+                    onBackupAll = { backupAll() },
+                    onOpenApps = { restore ->
+                        if (restore) restoreSource = SOURCE_LOCAL
+                        appsMode = if (restore) 1 else 0
+                    },
+                    onSync = {
+                        val target = CloudFactory.current()
+                        if (target == null) {
+                            toast = "还没有配置云端，请到「云同步」页配置"
+                        } else {
+                            runTask("同步到云端") { log ->
+                                val result = CloudSync.sync(Prefs.backupDir, target, log)
+                                result.exceptionOrNull()?.let { log("失败：" + (it.message ?: "")) }
+                                result.getOrNull()?.let {
+                                    log("完成：${it.files} 个文件，${it.bytes / 1024 / 1024} MB")
+                                }
+                            }
+                        }
+                    },
+                    onOpenBackups = { showBackups = true }
+                )
+
+                tab == 1 -> CloudPage(
+                    busy = progress != null,
+                    onTest = {
+                        val target = CloudFactory.current()
+                        if (target == null) {
+                            toast = "请先填写并保存云端配置"
+                        } else {
+                            runTask("测试连接") { log ->
+                                val result = runCatching { target.test() }
+                                result.onSuccess { log(it) }
+                                result.onFailure { log("失败：" + (it.message ?: "")) }
+                            }
+                        }
+                    },
+                    onSync = {
+                        val target = CloudFactory.current()
+                        if (target == null) {
+                            toast = "请先填写并保存云端配置"
+                        } else {
+                            runTask("同步到云端") { log ->
+                                val result = CloudSync.sync(Prefs.backupDir, target, log)
+                                result.exceptionOrNull()?.let { log("失败：" + (it.message ?: "")) }
+                                result.getOrNull()?.let {
+                                    log("完成：${it.files} 个文件，${it.bytes / 1024 / 1024} MB")
+                                }
+                            }
+                        }
+                    }
+                )
+
+                else -> SettingsPage(
+                    backupDir = Prefs.backupDir,
+                    appsCount = apps.size,
+                    onSaveDir = { dir ->
+                        Prefs.backupDir = dir
+                        if (Shell.rootAvailable()) Shell.mkdirs(Prefs.backupDir)
+                        reload()
+                    },
+                    onUseDefaultDir = {
+                        Prefs.backupDir = Prefs.defaultBackupDir(context)
+                        Shell.mkdirs(Prefs.backupDir)
+                        reload()
+                    },
+                    onPickDir = { dirPicker.launch(null) },
+                    onOpenBackupSettings = { showBackupSettings = true },
+                    onOpenLogs = { showLogs = true },
+                    onClearAll = {
+                        runTask("删除全部备份") { log ->
+                            val root = Prefs.backupDir
+                            log("删除 $root 下的所有备份")
+                            if (Shell.delete(root)) {
+                                Shell.mkdirs(root)
+                                log("已删除")
+                            } else {
+                                log("删除失败")
+                            }
+                        }
+                    },
+                    onRefresh = { reload() }
+                )
+            }
+        }
+    }
+}
+
+/** Converts a SAF tree uri (primary:backups) into a real absolute path. */
+private fun treeUriToPath(context: android.content.Context, uri: Uri): String? {
+    val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
+        ?: return null
+    val parts = docId.split(":", limit = 2)
+    val volume = parts.getOrNull(0) ?: return null
+    val relative = parts.getOrNull(1)?.trim('/') ?: ""
+    val root = when {
+        volume.equals("primary", true) ->
+            Environment.getExternalStorageDirectory().absolutePath
+        volume.length >= 4 -> "/storage/$volume"
+        else -> return null
+    }
+    if (!java.io.File(root).exists()) return null
+    return if (relative.isEmpty()) root else "$root/$relative"
+}
+
+private data class HomeSnapshot(
+    val apps: List<AppEntry>,
+    val backups: List<BackupEngine.Entry>,
+    val root: Boolean,
+    val storage: Pair<Long, Long>,
+)
