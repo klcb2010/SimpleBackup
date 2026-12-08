@@ -166,21 +166,17 @@ fun AppRoot() {
         }
         if (cloudLoading) return
         cloudLoading = true
-        progress = "读取云端备份列表\n"
         scope.launch {
             val result = withContext(Dispatchers.IO) {
-                CloudCatalog.load(target) { line ->
-                    progress = (progress ?: "") + line + "\n"
-                }
+                CloudCatalog.load(target) { }
             }
             cloudLoading = false
             result.onSuccess { list ->
                 cloudBackups = list
-                toast = if (list.isEmpty()) "云端没有备份，先在「云同步」里同步一次"
+                toast = if (list.isEmpty()) "云端没有有效备份"
                 else "云端有 ${list.size} 份备份"
             }
             result.onFailure { toast = it.message ?: "读取云端备份失败" }
-            progress = null
         }
     }
 
@@ -400,11 +396,19 @@ fun AppRoot() {
                     cloudBackups = cloudBackups,
                     cloudLoading = cloudLoading,
                     restoreSource = restoreSource,
-                    onRestoreSource = { restoreSource = it },
-                    onRefreshCloud = { loadCloudBackups() },
+                    onRestoreSource = { source ->
+                        restoreSource = source
+                        if (source == SOURCE_CLOUD) loadCloudBackups()
+                    },
                     busy = progress != null,
                     onBack = { appsMode = null },
-                    onBackup = { selected, apk, data, where ->
+                    onBackup = { selected, apk, data, toDevice, toCloud ->
+                        val where = when {
+                            toDevice && toCloud -> "both"
+                            toDevice            -> "device"
+                            toCloud             -> "cloud"
+                            else                -> "device"
+                        }
                         val whereLabel = when (where) {
                             "cloud" -> "云端"
                             "both"  -> "设备 + 云端"

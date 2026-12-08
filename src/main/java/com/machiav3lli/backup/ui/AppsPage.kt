@@ -56,18 +56,13 @@ fun AppsPage(
     cloudLoading: Boolean,
     restoreSource: Int,
     onRestoreSource: (Int) -> Unit,
-    onRefreshCloud: () -> Unit,
     busy: Boolean,
     onBack: () -> Unit,
     onBackup: (List<AppEntry>, Boolean, Boolean, String) -> Unit,
     onRestore: (List<BackupEngine.Entry>, Boolean, Boolean) -> Unit,
 ) {
     val sourceEntries = remember(backups, cloudBackups, restoreSource) {
-        when (restoreSource) {
-            SOURCE_CLOUD -> cloudBackups
-            SOURCE_BOTH  -> backups + cloudBackups
-            else         -> backups
-        }
+        if (restoreSource == SOURCE_CLOUD) cloudBackups else backups
     }
     val latestBackups = remember(sourceEntries) {
         sourceEntries.groupBy { it.pkg }
@@ -78,8 +73,9 @@ fun AppsPage(
     // what to include, everything selected by default
     var doApk by remember { mutableStateOf(true) }
     var doData by remember { mutableStateOf(true) }
-    // where to put the backup: local device, cloud, or both
-    var where by remember { mutableStateOf(Prefs.backupTarget) }
+    // backup target: device and cloud are independent, both on by default
+    var toDevice by remember { mutableStateOf(true) }
+    var toCloud by remember { mutableStateOf(true) }
     // only *unchecked* keys are stored: everything is selected by default and a
     // tap is always reflected immediately, no matter what the list state is
     val unchecked = remember { mutableStateMapOf<String, Boolean>() }
@@ -151,28 +147,15 @@ fun AppsPage(
                 SourceButton("云端", restoreSource == SOURCE_CLOUD) {
                     onRestoreSource(SOURCE_CLOUD)
                 }
-                SourceButton("两者", restoreSource == SOURCE_BOTH) {
-                    onRestoreSource(SOURCE_BOTH)
-                }
             }
-            if (restoreSource != SOURCE_LOCAL) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (cloudLoading) "正在读取云端备份"
-                        else "云端备份：${cloudBackups.size} 份",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = onRefreshCloud, enabled = !cloudLoading) {
-                        Text("刷新云端")
-                    }
-                }
+            if (restoreSource == SOURCE_CLOUD) {
+                Text(
+                    text = if (cloudLoading) "正在刷新云端备份"
+                    else "云端备份：${cloudBackups.size} 份",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
             }
         }
 
@@ -282,9 +265,15 @@ fun AppsPage(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                SourceButton("设备", where == "device") { where = "device" }
-                SourceButton("云端", where == "cloud") { where = "cloud" }
-                SourceButton("两者", where == "both") { where = "both" }
+                SourceButton("设备", toDevice) { toDevice = !toDevice }
+                SourceButton("云端", toCloud) { toCloud = !toCloud }
+                if (!toDevice && !toCloud) {
+                    Text(
+                        text = "至少选一项",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         }
 
@@ -297,9 +286,10 @@ fun AppsPage(
             Button(
                 onClick = {
                     if (restore) onRestore(selectedBackups, doApk, doData)
-                    else onBackup(selectedApps, doApk, doData, where)
+                    else onBackup(selectedApps, doApk, doData, toDevice, toCloud)
                 },
-                enabled = !busy && selectedCount > 0 && (doApk || doData),
+                enabled = !busy && selectedCount > 0 && (doApk || doData) &&
+                        (restore || toDevice || toCloud),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
