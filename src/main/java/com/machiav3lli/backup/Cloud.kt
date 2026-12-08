@@ -443,20 +443,18 @@ object CloudCatalog {
             if (parsed.isNotEmpty()) {
                 val real = ArrayList<BackupEngine.Entry>()
                 for (entry in parsed) {
-                    if (isRealBackup(target, entry)) {
-                        real.add(entry)
+                    // false: the directory is readable and really has no content
+                    // null: cannot read it right now (network) - keep it
+                    if (backupState(target, entry) == false) {
+                        log("跳过空目录（保留不删）：${entry.pkg}/${entry.stamp}")
                     } else {
-                        log("删除无效的云端备份：${entry.pkg}/${entry.stamp}")
-                        runCatching { target.delete(entry.dir) }
+                        real.add(entry)
                     }
                 }
-                if (real.isNotEmpty()) {
-                    log("云端有效备份：${real.size} 份")
-                    return Result.success(real)
-                }
-                log("索引里的备份都不可用，重新扫描云端")
-                rebuildIndex(target, log)
-                return Result.success(emptyList())
+                log("云端有效备份：${real.size} 份")
+                if (real.isNotEmpty()) return Result.success(real)
+                // never drop the whole list because of readability problems
+                return Result.success(parsed)
             }
         }
         log("没有云端索引，改为遍历目录")
@@ -469,11 +467,10 @@ object CloudCatalog {
                 val infoRaw = runCatching { target.read("$dirRel/info.json") }.getOrNull()
                     ?: continue
                 parseInfo(String(infoRaw), dirRel)?.let { entry ->
-                    if (isRealBackup(target, entry)) {
-                        result.add(entry)
+                    if (backupState(target, entry) == false) {
+                        log("跳过空目录（保留不删）：${entry.pkg}/${entry.stamp}")
                     } else {
-                        log("删除无效的云端备份：${entry.pkg}/${entry.stamp}")
-                        runCatching { target.delete(entry.dir) }
+                        result.add(entry)
                     }
                 }
             }
@@ -483,18 +480,21 @@ object CloudCatalog {
         Result.failure(Exception("读取云端备份失败：${t.message}"))
     }
 
-    /** True when the backup directory really contains an apk or a data file. */
-    private fun isRealBackup(target: CloudTarget, entry: BackupEngine.Entry): Boolean {
-        val names = runCatching { target.list(entry.dir).map { it.name } }
-            .getOrDefault(emptyList()).toSet()
-        if (names.isEmpty()) return false
+    /**
+     * true: the backup looks complete, false: the directory is readable but has
+     * no content, null: could not read it (network problem) - callers must treat
+     * null as valid, because deleting on a failed listing would wipe real data.
+     */
+    private fun backupState(target: CloudTarget, entry: BackupEngine.Entry): Boolean? {
+        val nodes = runCatching { target.list(entry.dir) }.getOrNull() ?: return null
+        if (nodes.isEmpty()) return false
+        val names = nodes.map { it.name }.toSet()
         if (entry.hasApk && "apk" in names) {
-            val apks = runCatching { target.list("${entry.dir}/apk").map { it.name } }
-                .getOrDefault(emptyList())
-            if (apks.any { it.endsWith(".apk") }) return true
+            val apks = runCatching { target.list("${entry.dir}/apk") }.getOrNull() ?: return null
+            if (apks.any { it.name.endsWith(".apk") }) return true
         }
         if (entry.hasData && entry.dataFile in names) return true
-        return false
+        return null
     }
 
     /** Rebuilds index.json from the directories that really exist on the cloud. */
@@ -502,7 +502,10 @@ object CloudCatalog {
         val folder = folder()
         val array = JSONArray()
         var count = 0
-        val packages = runCatching { target.list(folder) }.getOrDefault(emptyList())
+        val packages = runCatching { target.list(folder) }.getOrNull() ?: run {
+            log("云端目录读取失败，索引保持不变")
+            return false
+        }
         for (pkgNode in packages) {
             if (!pkgNode.isDir || !PACKAGE_PATTERN.matches(pkgNode.name)) continue
             val stamps = runCatching { target.list("$folder/${pkgNode.name}") }
@@ -520,6 +523,10 @@ object CloudCatalog {
                 array.put(obj)
                 count++
             }
+        }
+        if (count == 0 && packages.isNotEmpty()) {
+            log("没有解析到有效备份，保留原有索引")
+            return false
         }
         log("云端索引已刷新：$count 份备份")
         return runCatching {
@@ -601,14 +608,21 @@ object CloudRestore {
             runCatching { file.writeBytes(bytes) }
         }
 
+        var failed = false
+
         log("下载 info.json")
-        save("info.json", target.read("${entry.dir}/info.json"))
+        val infoBytes = target.read("${entry.dir}/info.json")
+        if (infoBytes == null) failed = true
+        save("info.json", infoBytes)
         if (entry.hasData) {
             log("下载 ${entry.dataFile}")
-            save(entry.dataFile, target.read("${entry.dir}/${entry.dataFile}"))
+            val dataBytes = target.read("${entry.dir}/${entry.dataFile}")
+            if (dataBytes == null) failed = true
+            save(entry.dataFile, dataBytes)
         }
         if (entry.hasApk) {
             val nodes = runCatching { target.list("${entry.dir}/apk") }.getOrDefault(emptyList())
+            if (nodes.isEmpty()) failed = true
             for (node in nodes) {
                 if (node.isDir) continue
                 log("下载 apk/${node.name}")
@@ -622,10 +636,13 @@ object CloudRestore {
         val apkCount = File(root, "apk").listFiles()?.count { it.name.endsWith(".apk") } ?: 0
         val dataOk = File(root, entry.dataFile).let { it.exists() && it.length() > 0 }
         if (apkCount == 0 && !dataOk) {
-            // nothing usable: clean the empty directory on the cloud and locally
-            log("云端这份备份没有任何文件，已删除该目录")
-            target.delete(entry.dir)
             root.deleteRecursively()
+            if (failed) {
+                // download failed, the cloud content is probably fine: never delete it
+                log("下载失败（网络或权限问题），云端文件保持不变")
+            } else {
+                log("云端这份备份没有任何文件")
+            }
             return null
         }
         if (entry.hasApk && apkCount == 0) log("注意：云端备份里没有 APK")
