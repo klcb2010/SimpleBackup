@@ -49,7 +49,8 @@ fun CloudPage(
     var cloudFolder by remember { mutableStateOf(Prefs.cloudFolder) }
     val context = LocalContext.current
 
-    fun save() {
+    /** writes the fields into Prefs, without any feedback */
+    fun applyPrefs() {
         Prefs.cloudType = type
         Prefs.webdavUrl = webdavUrl
         Prefs.webdavUser = webdavUser
@@ -61,6 +62,10 @@ fun CloudPage(
         Prefs.smbPassword = smbPass
         Prefs.smbDomain = smbDomain
         Prefs.cloudFolder = cloudFolder.ifEmpty { "CloudBackup" }
+    }
+
+    fun save() {
+        applyPrefs()
         Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
     }
 
@@ -226,7 +231,7 @@ fun CloudPage(
                         Text("保存")
                     }
                     OutlinedButton(
-                        onClick = { save(); onTest() },
+                        onClick = { applyPrefs(); onTest() },
                         enabled = !busy,
                         modifier = Modifier.weight(1f)
                     ) { Text("测试连接") }

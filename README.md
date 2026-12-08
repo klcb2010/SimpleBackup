@@ -7,7 +7,7 @@
 - 云端：WebDAV、SMB（Windows 共享 / NAS）
 - 日志：每次备份、还原都落盘，可设自动清理
 
-版本 1.4.9，最低 Android 8.0（API 26），需要 root。
+版本 1.4.10，最低 Android 8.0（API 26），需要 root。
 
 ---
 
