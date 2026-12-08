@@ -11,6 +11,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -198,8 +202,8 @@ fun AppRoot() {
         if (cloudLoading) return@LaunchedEffect
         cloudLoading = true
         val loaded = withContext(Dispatchers.IO) {
-            runCatching { CloudCatalog.load(target) { } }.getOrNull()
-        }
+            CloudCatalog.load(target) { }
+        }.getOrNull()
         cloudLoading = false
         if (loaded != null) cloudBackups = loaded
     }
