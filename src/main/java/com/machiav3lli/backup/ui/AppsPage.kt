@@ -133,30 +133,47 @@ fun AppsPage(
             }) { Text(if (selectedCount == total && total > 0) "反选" else "全选") }
         }
 
-        if (restore) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        // where: restore source (local / cloud) or backup target (local / cloud, both on)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (restore) "来源" else "位置",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (restore) {
                 SourceButton("本地", restoreSource == SOURCE_LOCAL) {
                     onRestoreSource(SOURCE_LOCAL)
                 }
                 SourceButton("云端", restoreSource == SOURCE_CLOUD) {
                     onRestoreSource(SOURCE_CLOUD)
                 }
+            } else {
+                SourceButton("本地", toDevice) { toDevice = !toDevice }
+                SourceButton("云端", toCloud) { toCloud = !toCloud }
+                if (!toDevice && !toCloud) {
+                    Text(
+                        text = "至少选一项",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
-            if (restoreSource == SOURCE_CLOUD) {
-                Text(
-                    text = if (cloudLoading) "正在刷新云端备份"
-                    else "云端备份：${cloudBackups.size} 份",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            }
+        }
+
+        if (restore && restoreSource == SOURCE_CLOUD) {
+            Text(
+                text = if (cloudLoading) "正在刷新云端备份"
+                else "云端备份：${cloudBackups.size} 份",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
         }
 
         OutlinedTextField(
@@ -249,31 +266,6 @@ fun AppsPage(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error
                 )
-            }
-        }
-
-        if (!restore) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "位置",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                SourceButton("设备", toDevice) { toDevice = !toDevice }
-                SourceButton("云端", toCloud) { toCloud = !toCloud }
-                if (!toDevice && !toCloud) {
-                    Text(
-                        text = "至少选一项",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
             }
         }
 
