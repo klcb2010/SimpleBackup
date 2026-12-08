@@ -94,6 +94,8 @@ fun HomePage(
     onOpenOrphanRestore: () -> Unit,
     onOpenBackups: (Boolean) -> Unit,
     onDeleteBackups: (Boolean) -> Unit,
+    onOpenFreeze: () -> Unit,
+    onOpenUnfreeze: () -> Unit,
     onDeleteOrphanBackups: () -> Unit,
     onUninstallUnbacked: () -> Unit,
 ) {
@@ -242,6 +244,19 @@ fun HomePage(
                         enabled = !busy,
                         modifier = Modifier.weight(1f)
                     ) { Text("删除云端备份") }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = onOpenFreeze,
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("选择冻结程序") }
+                    OutlinedButton(
+                        onClick = onOpenUnfreeze,
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("选择解冻程序") }
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

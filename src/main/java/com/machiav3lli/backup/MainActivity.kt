@@ -55,6 +55,7 @@ import com.machiav3lli.backup.ui.BackupsPage
 import com.machiav3lli.backup.ui.LogPage
 import com.machiav3lli.backup.ui.SOURCE_CLOUD
 import com.machiav3lli.backup.ui.SOURCE_LOCAL
+import com.machiav3lli.backup.ui.FreezePage
 import com.machiav3lli.backup.ui.SettingsPage
 import com.machiav3lli.backup.ui.UninstallPage
 import kotlinx.coroutines.Dispatchers
@@ -119,6 +120,9 @@ fun AppRoot() {
     var showOrphanRestore by remember { mutableStateOf(false) }
     var showOrphanDelete by remember { mutableStateOf(false) }
     var showUninstall by remember { mutableStateOf(false) }
+    var freezeMode by remember { mutableStateOf<Boolean?>(null) } // true: freeze, false: unfreeze
+    var frozenPkgs by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var freezeApps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
 
     var backupsRemote by remember { mutableStateOf(false) }
     var backupsDeleteMode by remember { mutableStateOf(false) }
@@ -206,6 +210,7 @@ fun AppRoot() {
         showOrphanRestore = false
         showOrphanDelete = false
         showUninstall = false
+        freezeMode = null
         showBackupSettings = false
     }
 
@@ -467,6 +472,46 @@ fun AppRoot() {
         if (loaded != null) cloudBackups = loaded
     }
 
+    fun loadFreezeState() {
+        scope.launch {
+            val frozen = withContext(Dispatchers.IO) { Shell.disabledPackages() }
+            val list = withContext(Dispatchers.IO) { Apps.load(context, true) }
+            frozenPkgs = frozen
+            freezeApps = list
+        }
+    }
+
+    fun applyFreeze(targets: List<AppEntry>, freeze: Boolean) {
+        runTask(
+            if (freeze) "冻结 ${targets.size} 个程序" else "解冻 ${targets.size} 个程序",
+            refreshApps = true
+        ) { log, tick ->
+            var ok = 0
+            for ((index, app) in targets.withIndex()) {
+                tick(index, targets.size, app.label)
+                if (Shell.setFrozen(app.pkg, freeze)) {
+                    ok++
+                    log((if (freeze) "已冻结 " else "已解冻 ") + app.pkg)
+                } else {
+                    log("失败 " + app.pkg)
+                }
+            }
+            log("完成：${ok} / ${targets.size}")
+            tick(targets.size, targets.size, "完成")
+            val frozen = Shell.disabledPackages()
+            val list = Apps.load(context, true)
+            withContext(Dispatchers.Main) {
+                frozenPkgs = frozen
+                freezeApps = list
+            }
+        }
+    }
+
+    LaunchedEffect(freezeMode) {
+        if (freezeMode == null) return@LaunchedEffect
+        loadFreezeState()
+    }
+
     fun backupAll() {
         runTask("备份全部应用") { log, tick ->
             val dirError = Prefs.backupDirError(Prefs.backupDir)
@@ -597,6 +642,7 @@ fun AppRoot() {
             showOrphanRestore -> showOrphanRestore = false
             showOrphanDelete -> showOrphanDelete = false
             showUninstall -> showUninstall = false
+            freezeMode != null -> freezeMode = null
             showLogs         -> showLogs = false
             tab != 0         -> tab = 0
             else             -> activity?.finish()
@@ -709,6 +755,15 @@ fun AppRoot() {
                     onRestore = { entries, apk, data -> restoreEntries(entries, apk, data) }
                 )
 
+                freezeMode != null -> FreezePage(
+                    apps = freezeApps,
+                    frozen = frozenPkgs,
+                    freeze = freezeMode == true,
+                    busy = progressTitle != null,
+                    onBack = { freezeMode = null },
+                    onApply = { list -> applyFreeze(list, freezeMode == true) }
+                )
+
                 showOrphanDelete -> BackupsPage(
                     entries = orphanBackups,
                     remote = false,
@@ -811,6 +866,8 @@ fun AppRoot() {
                     },
                     onOpenPending = { appsMode = 2 },
                     onOpenOrphanRestore = { showOrphanRestore = true },
+                    onOpenFreeze = { freezeMode = true },
+                    onOpenUnfreeze = { freezeMode = false },
                     onDeleteOrphanBackups = { showOrphanDelete = true },
                     onUninstallUnbacked = { showUninstall = true },
                     onDeleteBackups = { remote -> askDeleteTarget = remote }

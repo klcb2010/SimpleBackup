@@ -80,6 +80,25 @@ object Shell {
 
     fun delete(path: String): Boolean = run("rm -rf '${esc(path)}'").ok
 
+    /** Packages currently disabled / frozen (pm list packages -d). */
+    fun disabledPackages(): Set<String> =
+        run("pm list packages -d", 30).output.lineSequence()
+            .map { it.trim().removePrefix("package:").trim() }
+            .filter { it.contains('.') }
+            .toSet()
+
+    /** Freezes (disable-user) or unfreezes (enable) one package. */
+    fun setFrozen(pkg: String, frozen: Boolean, timeoutSeconds: Long = 60): Boolean {
+        val command =
+            if (frozen) "pm disable-user --user 0 $pkg"
+            else "pm enable $pkg"
+        val result = run(command, timeoutSeconds)
+        val bad = result.output.contains("Error", true) ||
+                result.output.contains("Exception", true) ||
+                result.output.contains("Unknown", true)
+        return !bad
+    }
+
     fun sizeKb(path: String): Long =
         run("du -sk '${esc(path)}' 2>/dev/null | cut -f1").output.trim().toLongOrNull() ?: 0L
 
