@@ -87,10 +87,14 @@ fun AppsPage(
         if (checked) unchecked.remove(key) else unchecked[key] = true
     }
 
-    // apps that have no backup yet (neither local nor cloud)
+    val localPkgs = remember(backups) { backups.map { it.pkg }.toSet() }
+    val cloudPkgs = remember(cloudBackups) { cloudBackups.map { it.pkg }.toSet() }
+
+    // apps missing a backup in any of the destinations currently selected above
     val baseApps = if (pendingOnly) {
-        val backedUp = (backups + cloudBackups).map { it.pkg }.toSet()
-        apps.filter { it.pkg !in backedUp }
+        apps.filter { app ->
+            (toDevice && app.pkg !in localPkgs) || (toCloud && app.pkg !in cloudPkgs)
+        }
     } else apps
 
     val filteredApps = baseApps.filter {
@@ -167,6 +171,13 @@ fun AppsPage(
             } else {
                 SourceButton("本地", toDevice) { toDevice = !toDevice }
                 SourceButton("云端", toCloud) { toCloud = !toCloud }
+                if (pendingOnly) {
+                    Text(
+                        text = "已备份 本地 ${localPkgs.size} · 云端 ${cloudPkgs.size}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 if (!toDevice && !toCloud) {
                     Text(
                         text = "至少选一项",
@@ -239,7 +250,7 @@ fun AppsPage(
                 if (filteredApps.isEmpty()) {
                     item {
                         Text(
-                            text = if (pendingOnly) "所有应用都已经有备份。"
+                            text = if (pendingOnly) "所选位置都已备份齐全，没有待备份的应用。"
                             else "没有应用（可能还没给 root，或过滤掉了系统应用）。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

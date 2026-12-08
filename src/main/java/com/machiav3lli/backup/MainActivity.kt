@@ -240,6 +240,15 @@ fun AppRoot() {
         }
     }
 
+    LaunchedEffect(appsMode) {
+        if (appsMode != 2 || cloudLoading || cloudBackups.isNotEmpty()) return@LaunchedEffect
+        val target = CloudFactory.current() ?: return@LaunchedEffect
+        cloudLoading = true
+        val loaded = withContext(Dispatchers.IO) { CloudCatalog.load(target) { } }.getOrNull()
+        cloudLoading = false
+        if (loaded != null) cloudBackups = loaded
+    }
+
     LaunchedEffect(appsMode, restoreSource) {
         if (appsMode == 1 && restoreSource != SOURCE_LOCAL &&
             cloudBackups.isEmpty() && !cloudLoading
