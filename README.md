@@ -135,3 +135,7 @@
 | `ssaid` | 是否备份了 SSAID |
 
 还原时只校验 `cipher` 和 `compression`，不看设备 ID、不看包名对应的签名是否一致（签名不一致会在安装阶段由系统拒绝）。
+
+---
+
+本项目使用 GPL-3.0 许可，全文见 [LICENSE](LICENSE)。
