@@ -212,7 +212,7 @@ fun HomePage(
                     OutlinedButton(
                         onClick = onOpenPending,
                         modifier = Modifier.weight(1f)
-                    ) { Text("待备份的应用") }
+                    ) { Text("待备份的程序") }
                     OutlinedButton(
                         onClick = onOpenOrphanRestore,
                         enabled = !busy,

@@ -124,7 +124,7 @@ fun AppsPage(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = when {
-                        pendingOnly -> "待备份的应用"
+                        pendingOnly -> "待备份的程序"
                         restore -> "选择要还原的应用"
                         else -> "选择要备份的应用"
                     },

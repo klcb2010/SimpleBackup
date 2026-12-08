@@ -441,19 +441,7 @@ object CloudCatalog {
         if (indexRaw != null) {
             val parsed = parseIndex(indexRaw)
             if (parsed.isNotEmpty()) {
-                val real = ArrayList<BackupEngine.Entry>()
-                for (entry in parsed) {
-                    // false: the directory is readable and really has no content
-                    // null: cannot read it right now (network) - keep it
-                    if (backupState(target, entry) == false) {
-                        log("跳过空目录（保留不删）：${entry.pkg}/${entry.stamp}")
-                    } else {
-                        real.add(entry)
-                    }
-                }
-                log("云端有效备份：${real.size} 份")
-                if (real.isNotEmpty()) return Result.success(real)
-                // never drop the whole list because of readability problems
+                log("云端索引：${parsed.size} 份备份")
                 return Result.success(parsed)
             }
         }
@@ -466,16 +454,13 @@ object CloudCatalog {
                 val dirRel = "$folder/${pkgNode.name}/${stampNode.name}"
                 val infoRaw = runCatching { target.read("$dirRel/info.json") }.getOrNull()
                     ?: continue
-                parseInfo(String(infoRaw), dirRel)?.let { entry ->
-                    if (backupState(target, entry) == false) {
-                        log("跳过空目录（保留不删）：${entry.pkg}/${entry.stamp}")
-                    } else {
-                        result.add(entry)
-                    }
-                }
+                parseInfo(String(infoRaw), dirRel)?.let { entry -> result.add(entry) }
             }
         }
-        Result.success(result.sortedByDescending { it.time })
+        val sorted = result.sortedByDescending { it.time }
+        log("扫描云端目录：${sorted.size} 份备份")
+        if (sorted.isNotEmpty()) runCatching { rebuildIndex(target) { } }
+        Result.success(sorted)
     } catch (t: Throwable) {
         Result.failure(Exception("读取云端备份失败：${t.message}"))
     }

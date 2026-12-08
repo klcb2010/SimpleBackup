@@ -822,10 +822,14 @@ fun AppRoot() {
                         if (target == null) {
                             toast = "请先填写并保存云端配置"
                         } else {
-                            runTask("测试连接") { log, tick ->
-                                val result = runCatching { target.test() }
-                                result.onSuccess { log(it) }
-                                result.onFailure { log("失败：" + (it.message ?: "")) }
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    runCatching { target.test() }
+                                }
+                                toast = result.fold(
+                                    { it },
+                                    { "测试失败：" + (it.message ?: "未知原因") }
+                                )
                             }
                         }
                     },
