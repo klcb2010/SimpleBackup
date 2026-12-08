@@ -512,7 +512,6 @@ fun AppRoot() {
                         Prefs.logRetentionDays = days
                         Logging.cleanup(days)
                         logs = Logging.list()
-                        toast = if (days == 0) "日志不自动清理" else "日志保留 $days 天"
                     },
                     onOpen = { entry -> logDetail = entry.name to Logging.read(entry.name) },
                     onDelete = { entry ->
@@ -686,7 +685,6 @@ fun AppRoot() {
                         Prefs.logRetentionDays = days
                         Logging.cleanup(days)
                         logs = Logging.list()
-                        toast = if (days == 0) "日志永久保留" else "日志保留 $days 天"
                     },
                     onClearAll = {
                         runTask("删除全部备份") { log, tick ->

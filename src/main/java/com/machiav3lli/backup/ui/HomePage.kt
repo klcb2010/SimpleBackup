@@ -93,7 +93,6 @@ fun HomePage(
     onOpenBackups: (Boolean) -> Unit,
     onDeleteBackups: (Boolean) -> Unit,
 ) {
-    var localTarget by remember { mutableStateOf(true) }
     val (available, total) = storage
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -194,19 +193,6 @@ fun HomePage(
 
         item {
             SectionCard(title = "快捷操作") {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "目标",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    TargetButton("本地", localTarget) { localTarget = true }
-                    TargetButton("云端", !localTarget) { localTarget = false }
-                }
-                Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
                         onClick = { onOpenApps(false) },
@@ -220,14 +206,26 @@ fun HomePage(
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
-                        onClick = { onOpenBackups(!localTarget) },
+                        onClick = { onOpenBackups(false) },
                         modifier = Modifier.weight(1f)
-                    ) { Text("查看备份") }
+                    ) { Text("查看本地备份") }
                     OutlinedButton(
-                        onClick = { onDeleteBackups(!localTarget) },
+                        onClick = { onOpenBackups(true) },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("查看云端备份") }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = { onDeleteBackups(false) },
                         enabled = !busy,
                         modifier = Modifier.weight(1f)
-                    ) { Text("删除备份") }
+                    ) { Text("删除本地备份") }
+                    OutlinedButton(
+                        onClick = { onDeleteBackups(true) },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("删除云端备份") }
                 }
             }
         }
@@ -259,25 +257,5 @@ private fun MiniCard(
                 color = color
             )
         }
-    }
-}
-
-@Composable
-private fun TargetButton(label: String, selected: Boolean, onClick: () -> Unit) {
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
-    if (selected) {
-        Button(
-            onClick = onClick,
-            modifier = Modifier.height(36.dp),
-            shape = shape,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
-        ) { Text(label, style = MaterialTheme.typography.labelMedium) }
-    } else {
-        OutlinedButton(
-            onClick = onClick,
-            modifier = Modifier.height(36.dp),
-            shape = shape,
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
-        ) { Text(label, style = MaterialTheme.typography.labelMedium) }
     }
 }
