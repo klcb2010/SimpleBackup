@@ -58,7 +58,7 @@ fun AppsPage(
     onRestoreSource: (Int) -> Unit,
     busy: Boolean,
     onBack: () -> Unit,
-    onBackup: (List<AppEntry>, Boolean, Boolean, String) -> Unit,
+    onBackup: (List<AppEntry>, Boolean, Boolean, Boolean, Boolean) -> Unit,
     onRestore: (List<BackupEngine.Entry>, Boolean, Boolean) -> Unit,
 ) {
     val sourceEntries = remember(backups, cloudBackups, restoreSource) {
