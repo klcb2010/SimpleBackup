@@ -275,7 +275,7 @@ object CloudSync {
     fun sync(root: String, target: CloudTarget, log: (String) -> Unit): Result<Summary> {
         if (root.isEmpty()) return Result.failure(Exception("备份目录未设置"))
         if (!Shell.isDir(root)) return Result.failure(Exception("备份目录不存在：$root"))
-        log("扫描本地备份…")
+        log("扫描本地备份")
         val listing = Shell.run(
             "cd '$root' && find . -type f 2>/dev/null",
             900
@@ -339,7 +339,7 @@ object CloudCatalog {
                 return Result.success(parsed)
             }
         }
-        log("没有云端索引，遍历目录…")
+        log("没有云端索引，改为遍历目录")
         val result = ArrayList<BackupEngine.Entry>()
         for (pkgNode in target.list(folder)) {
             if (!pkgNode.isDir) continue

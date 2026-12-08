@@ -209,7 +209,7 @@ fun CloudPage(
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "本地备份会原样上传到这个文件夹下：包名/时间戳/…",
+                    text = "本地备份会原样上传到这个文件夹下：包名/时间戳/程序与数据",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

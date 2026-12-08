@@ -151,7 +151,7 @@ fun AppRoot() {
         }
         if (cloudLoading) return
         cloudLoading = true
-        progress = "读取云端备份列表…\n"
+        progress = "读取云端备份列表\n"
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 CloudCatalog.load(target) { line ->
@@ -380,14 +380,14 @@ fun AppRoot() {
                     onRefreshCloud = { loadCloudBackups() },
                     busy = progress != null,
                     onBack = { appsMode = null },
-                    onBackup = { selected ->
-                        runTask("备份 ${selected.size} 个应用") { log ->
+                    onBackup = { selected, apk, data ->
+                        runTask("备份 ${selected.size} 个应用（${contentLabel(apk, data)}）") { log ->
                             var ok = 0
                             for ((index, app) in selected.withIndex()) {
                                 log("[${index + 1}/${selected.size}] ${app.label}")
                                 val result = BackupEngine.backup(
                                     context, Prefs.backupDir, app,
-                                    Prefs.backupApk, Prefs.backupData, log
+                                    apk, data, log
                                 )
                                 if (result.isSuccess) ok++
                                 else log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
@@ -395,8 +395,8 @@ fun AppRoot() {
                             log("完成：成功 $ok / ${selected.size}")
                         }
                     },
-                    onRestore = { entries ->
-                        runTask("还原 ${entries.size} 个应用") { log ->
+                    onRestore = { entries, apk, data ->
+                        runTask("还原 ${entries.size} 个应用（${contentLabel(apk, data)}）") { log ->
                             val target = CloudFactory.current()
                             var ok = 0
                             for ((index, original) in entries.withIndex()) {
@@ -422,9 +422,7 @@ fun AppRoot() {
                                     }
                                     entry = fetched
                                 }
-                                val result = BackupEngine.restore(
-                                    entry, Prefs.backupApk, Prefs.backupData, log
-                                )
+                                val result = BackupEngine.restore(entry, apk, data, log)
                                 if (result.isSuccess) ok++
                                 else log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
                             }
@@ -549,3 +547,10 @@ private data class HomeSnapshot(
     val root: Boolean,
     val storage: Pair<Long, Long>,
 )
+
+private fun contentLabel(apk: Boolean, data: Boolean): String = when {
+    apk && data -> "程序 + 数据"
+    apk         -> "程序"
+    data        -> "数据"
+    else        -> "无"
+}

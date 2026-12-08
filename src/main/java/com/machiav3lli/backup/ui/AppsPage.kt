@@ -58,8 +58,8 @@ fun AppsPage(
     onRefreshCloud: () -> Unit,
     busy: Boolean,
     onBack: () -> Unit,
-    onBackup: (List<AppEntry>) -> Unit,
-    onRestore: (List<BackupEngine.Entry>) -> Unit,
+    onBackup: (List<AppEntry>, Boolean, Boolean) -> Unit,
+    onRestore: (List<BackupEngine.Entry>, Boolean, Boolean) -> Unit,
 ) {
     val sourceEntries = remember(backups, cloudBackups, restoreSource) {
         when (restoreSource) {
@@ -74,6 +74,9 @@ fun AppsPage(
             .sortedBy { it.label.lowercase() }
     }
     var query by remember { mutableStateOf("") }
+    // what to include, everything selected by default
+    var doApk by remember { mutableStateOf(true) }
+    var doData by remember { mutableStateOf(true) }
     // only *unchecked* keys are stored: everything is selected by default and a
     // tap is always reflected immediately, no matter what the list state is
     val unchecked = remember { mutableStateMapOf<String, Boolean>() }
@@ -157,7 +160,7 @@ fun AppsPage(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (cloudLoading) "正在读取云端备份…"
+                        text = if (cloudLoading) "正在读取云端备份"
                         else "云端备份：${cloudBackups.size} 份",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -243,14 +246,38 @@ fun AppsPage(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "包含",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            SourceButton("程序", doApk) { doApk = !doApk }
+            SourceButton("数据", doData) { doData = !doData }
+            if (!doApk && !doData) {
+                Text(
+                    text = "至少选一项",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Button(
                 onClick = {
-                    if (restore) onRestore(selectedBackups) else onBackup(selectedApps)
+                    if (restore) onRestore(selectedBackups, doApk, doData)
+                    else onBackup(selectedApps, doApk, doData)
                 },
-                enabled = !busy && selectedCount > 0,
+                enabled = !busy && selectedCount > 0 && (doApk || doData),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
@@ -292,14 +319,12 @@ private fun SelectRow(
             Column {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1
+                    style = MaterialTheme.typography.bodyLarge
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

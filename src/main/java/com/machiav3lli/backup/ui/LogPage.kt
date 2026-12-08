@@ -150,7 +150,7 @@ fun LogPage(
                         val shown = if (lines.size > 120) lines.takeLast(120) else lines
                         Text(
                             text = (if (lines.size > 120)
-                                "…（前 ${lines.size - 120} 行已省略）\n" else "") +
+                                "（前面 ${lines.size - 120} 行未显示，共 ${lines.size} 行）\n" else "") +
                                     shown.joinToString("\n"),
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily = FontFamily.Monospace,

@@ -121,7 +121,7 @@ object BackupEngine {
 
         var apkOk = false
         if (doApk) {
-            log("复制 APK…")
+            log("复制 APK")
             val paths = Shell.run("pm path '${app.pkg}'").output.lines()
                 .map { it.trim() }
                 .filter { it.startsWith("package:") }
@@ -152,7 +152,7 @@ object BackupEngine {
                     log("数据 ${sizeKb / 1024} MB 超过限制 ${limitMb} MB，跳过数据")
                 } else {
                     val level = Prefs.compressionLevel
-                    log("打包数据（约 ${sizeKb / 1024} MB，gzip -$level）…")
+                    log("打包数据（约 ${sizeKb / 1024} MB，gzip -$level）")
                     val exclude = if (Prefs.backupCache)
                         "" else "--exclude=./cache --exclude=./code_cache"
                     var pack = Shell.run(
@@ -277,7 +277,7 @@ object BackupEngine {
         if (!Shell.rootAvailable()) return Result.failure(Exception("未获取到 root 权限"))
 
         if (doApk && entry.hasApk) {
-            log("安装 APK…")
+            log("安装 APK")
             val apks = Shell.list("${entry.dir}/$APK_DIR").filter { it.endsWith(".apk") }
             if (apks.isEmpty()) {
                 log("备份里没有 APK 文件")
@@ -304,7 +304,7 @@ object BackupEngine {
                 var install = Shell.run(cmd, 900)
                 var output = install.output.trim()
                 if (!install.ok && !output.contains("Success")) {
-                    log("改用流式安装…")
+                    log("改用流式安装")
                     val size = Shell.run("stat -c %s '$stage/${staged[0]}'").output.trim()
                     if (staged.size == 1 && size.isNotEmpty()) {
                         install = Shell.run(
@@ -323,7 +323,7 @@ object BackupEngine {
         }
 
         if (doData && entry.hasData) {
-            log("还原数据…")
+            log("还原数据")
             Shell.run("am force-stop '${entry.pkg}'")
             val target = "/data/data/${entry.pkg}"
             Shell.mkdirs(target)
@@ -331,7 +331,7 @@ object BackupEngine {
             var workFile = "${entry.dir}/${entry.dataFile}"
             var decrypted: File? = null
             if (entry.cipher == CIPHER_AES) {
-                log("解密数据…")
+                log("解密数据")
                 val out = File(entry.dir, "data.decrypted.tar.gz")
                 val ok = runCatching {
                     decryptFile(File(workFile), out, Prefs.encryptPassword)
