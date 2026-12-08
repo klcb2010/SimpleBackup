@@ -324,7 +324,6 @@ object CloudSync {
         return try {
             target.ensureDir(remoteDir)
             val items = ArrayList<Pair<String, String>>()
-            items.add("info.json" to "info.json")
             if (entry.hasData) items.add(entry.dataFile to entry.dataFile)
             if (entry.hasSsaid) items.add("ssaid.txt" to "ssaid.txt")
             if (entry.hasApk) {
@@ -333,6 +332,9 @@ object CloudSync {
                     items.add("apk/$apk" to "apk/$apk")
                 }
             }
+            // info.json goes last: a backup on the cloud is only "valid" once
+            // its payload is there, and load() checks exactly that
+            items.add("info.json" to "info.json")
             for ((local, remote) in items) {
                 val data = Shell.readBytes("${entry.dir}/$local")
                     ?: throw Exception("读不到 $local")
@@ -347,12 +349,9 @@ object CloudSync {
         }
     }
 
-    /** Refreshes index.json from what is currently on disk. */
+    /** Refreshes index.json from what is really stored on the cloud. */
     fun publishIndex(root: String, target: CloudTarget) {
-        val folder = Prefs.cloudFolder.trim('/').ifEmpty { "CloudBackup" }
-        runCatching {
-            target.upload("$folder/${CloudCatalog.INDEX_NAME}", CloudCatalog.buildIndex(root, folder))
-        }
+        CloudCatalog.rebuildIndex(target) { }
     }
 }
 
@@ -366,6 +365,8 @@ object CloudSync {
 object CloudCatalog {
     const val INDEX_NAME = "index.json"
 
+    private val PACKAGE_PATTERN = Regex("^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$")
+
     fun folder(): String = Prefs.cloudFolder.trim('/').ifEmpty { "CloudBackup" }
 
     fun load(target: CloudTarget, log: (String) -> Unit): Result<List<BackupEngine.Entry>> = try {
@@ -374,25 +375,90 @@ object CloudCatalog {
         if (indexRaw != null) {
             val parsed = parseIndex(indexRaw)
             if (parsed.isNotEmpty()) {
-                log("云端索引：${parsed.size} 份备份")
-                return Result.success(parsed)
+                val real = ArrayList<BackupEngine.Entry>()
+                for (entry in parsed) {
+                    if (isRealBackup(target, entry)) {
+                        real.add(entry)
+                    } else {
+                        log("删除无效的云端备份：${entry.pkg}/${entry.stamp}")
+                        runCatching { target.delete(entry.dir) }
+                    }
+                }
+                if (real.isNotEmpty()) {
+                    log("云端有效备份：${real.size} 份")
+                    return Result.success(real)
+                }
+                log("索引里的备份都不可用，重新扫描云端")
+                rebuildIndex(target, log)
+                return Result.success(emptyList())
             }
         }
         log("没有云端索引，改为遍历目录")
         val result = ArrayList<BackupEngine.Entry>()
         for (pkgNode in target.list(folder)) {
-            if (!pkgNode.isDir) continue
+            if (!pkgNode.isDir || !PACKAGE_PATTERN.matches(pkgNode.name)) continue
             for (stampNode in target.list("$folder/${pkgNode.name}")) {
                 if (!stampNode.isDir) continue
                 val dirRel = "$folder/${pkgNode.name}/${stampNode.name}"
                 val infoRaw = runCatching { target.read("$dirRel/info.json") }.getOrNull()
                     ?: continue
-                parseInfo(String(infoRaw), dirRel)?.let { result.add(it) }
+                parseInfo(String(infoRaw), dirRel)?.let { entry ->
+                    if (isRealBackup(target, entry)) {
+                        result.add(entry)
+                    } else {
+                        log("删除无效的云端备份：${entry.pkg}/${entry.stamp}")
+                        runCatching { target.delete(entry.dir) }
+                    }
+                }
             }
         }
         Result.success(result.sortedByDescending { it.time })
     } catch (t: Throwable) {
         Result.failure(Exception("读取云端备份失败：${t.message}"))
+    }
+
+    /** True when the backup directory really contains an apk or a data file. */
+    private fun isRealBackup(target: CloudTarget, entry: BackupEngine.Entry): Boolean {
+        val names = runCatching { target.list(entry.dir).map { it.name } }
+            .getOrDefault(emptyList()).toSet()
+        if (names.isEmpty()) return false
+        if (entry.hasApk && "apk" in names) {
+            val apks = runCatching { target.list("${entry.dir}/apk").map { it.name } }
+                .getOrDefault(emptyList())
+            if (apks.any { it.endsWith(".apk") }) return true
+        }
+        if (entry.hasData && entry.dataFile in names) return true
+        return false
+    }
+
+    /** Rebuilds index.json from the directories that really exist on the cloud. */
+    fun rebuildIndex(target: CloudTarget, log: (String) -> Unit): Boolean {
+        val folder = folder()
+        val array = JSONArray()
+        var count = 0
+        val packages = runCatching { target.list(folder) }.getOrDefault(emptyList())
+        for (pkgNode in packages) {
+            if (!pkgNode.isDir || !PACKAGE_PATTERN.matches(pkgNode.name)) continue
+            val stamps = runCatching { target.list("$folder/${pkgNode.name}") }
+                .getOrDefault(emptyList())
+            for (stampNode in stamps) {
+                if (!stampNode.isDir) continue
+                val dirRel = "$folder/${pkgNode.name}/${stampNode.name}"
+                val infoRaw = runCatching { target.read("$dirRel/info.json") }.getOrNull()
+                    ?: continue
+                val obj = runCatching { JSONObject(String(infoRaw)) }.getOrNull() ?: continue
+                if (obj.optString("package").isEmpty()) continue
+                if (obj.optLong("time") <= 0L) continue
+                if (!obj.optBoolean("apk") && !obj.optBoolean("data")) continue
+                obj.put("remoteDir", dirRel)
+                array.put(obj)
+                count++
+            }
+        }
+        log("云端索引已刷新：$count 份备份")
+        return runCatching {
+            target.upload("$folder/$INDEX_NAME", array.toString().toByteArray())
+        }.isSuccess
     }
 
     private fun parseIndex(raw: ByteArray): List<BackupEngine.Entry> = try {
