@@ -117,8 +117,22 @@ fun AppRoot() {
     var backupsRemote by remember { mutableStateOf(false) }
     var backupsDeleteMode by remember { mutableStateOf(false) }
     var askDeleteTarget by remember { mutableStateOf<Boolean?>(null) }
+    var askAction by remember { mutableStateOf<String?>(null) }
     var logs by remember { mutableStateOf<List<Logging.Entry>>(emptyList()) }
     var logDetail by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    fun isInstalled(pkg: String): Boolean =
+        runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isSuccess
+
+    /** backups whose app is no longer installed */
+    val orphanBackups = remember(backups) {
+        backups.filter { !isInstalled(it.pkg) }
+    }
+    /** installed non-system apps that have no backup at all */
+    val unbackedApps = remember(apps, backups, cloudBackups) {
+        val backed = (backups + cloudBackups).map { it.pkg }.toSet()
+        apps.filter { !it.system && it.pkg !in backed }
+    }
 
     LaunchedEffect(appsKey) {
         apps = withContext(Dispatchers.IO) { Apps.load(context, Prefs.includeSystem) }
@@ -236,6 +250,7 @@ fun AppRoot() {
 
     fun runTask(
         title: String,
+        refreshApps: Boolean = false,
         block: (log: (String) -> Unit, tick: (Int, Int, String) -> Unit) -> Unit,
     ) {
         if (progressTitle != null) return
@@ -269,6 +284,7 @@ fun AppRoot() {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             progressTitle = null
             reload()
+            if (refreshApps) reloadApps()
         }
     }
 
@@ -306,6 +322,45 @@ fun AppRoot() {
             }
             log("完成：成功 $ok / ${entries.size}")
             tick(entries.size, entries.size, "完成")
+        }
+    }
+
+    fun deleteOrphanBackups() {
+        runTask("删除未安装备份") { log, tick ->
+            val targets = orphanBackups
+            log("共 ${targets.size} 份")
+            var ok = 0
+            for ((index, entry) in targets.withIndex()) {
+                tick(index, targets.size, entry.label)
+                if (BackupEngine.delete(entry)) {
+                    ok++
+                    log("已删除 ${entry.pkg}/${entry.stamp}")
+                } else {
+                    log("删除失败 ${entry.pkg}/${entry.stamp}")
+                }
+            }
+            log("完成：删除 $ok / ${targets.size}")
+            tick(targets.size, targets.size, "完成")
+        }
+    }
+
+    fun uninstallUnbacked() {
+        runTask("卸载未备份程序", refreshApps = true) { log, tick ->
+            val targets = unbackedApps
+            log("共 ${targets.size} 个")
+            var ok = 0
+            for ((index, app) in targets.withIndex()) {
+                tick(index, targets.size, app.label)
+                val result = Shell.run("pm uninstall ${app.pkg}", 120)
+                if (result.output.contains("Success")) {
+                    ok++
+                    log("已卸载 ${app.pkg}")
+                } else {
+                    log("卸载失败 ${app.pkg}：" + result.output.trim().take(120))
+                }
+            }
+            log("完成：卸载 $ok / ${targets.size}")
+            tick(targets.size, targets.size, "完成")
         }
     }
 
@@ -392,6 +447,29 @@ fun AppRoot() {
             },
             dismissButton = {
                 TextButton(onClick = { askDeleteTarget = null }) { Text("取消") }
+            }
+        )
+    }
+
+    val action = askAction
+    if (action != null) {
+        val count = if (action == "delOrphan") orphanBackups.size else unbackedApps.size
+        val text = when (action) {
+            "delOrphan" -> "将删除 $count 份应用已卸载的备份。删除后无法恢复。"
+            else -> "将卸载 $count 个从未备份过的程序（不含系统应用）。卸载后应用数据会丢失。"
+        }
+        AlertDialog(
+            onDismissRequest = { askAction = null },
+            title = { Text(if (action == "delOrphan") "删除未安装备份" else "卸载未备份程序") },
+            text = { Text(text) },
+            confirmButton = {
+                TextButton(onClick = {
+                    askAction = null
+                    if (action == "delOrphan") deleteOrphanBackups() else uninstallUnbacked()
+                }) { Text("继续", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { askAction = null }) { Text("取消") }
             }
         )
     }
@@ -550,11 +628,7 @@ fun AppRoot() {
                 )
 
                 showOrphanRestore -> BackupsPage(
-                    entries = backups.filter { entry ->
-                        runCatching {
-                            context.packageManager.getPackageInfo(entry.pkg, 0)
-                        }.isFailure
-                    },
+                    entries = orphanBackups,
                     remote = false,
                     deleteMode = false,
                     busy = progressTitle != null,
@@ -678,6 +752,8 @@ fun AppRoot() {
                     },
                     onOpenPending = { appsMode = 2 },
                     onOpenOrphanRestore = { showOrphanRestore = true },
+                    onDeleteOrphanBackups = { askAction = "delOrphan" },
+                    onUninstallUnbacked = { askAction = "uninstall" },
                     onDeleteBackups = { remote -> askDeleteTarget = remote }
                 )
 

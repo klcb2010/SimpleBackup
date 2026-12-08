@@ -94,6 +94,8 @@ fun HomePage(
     onOpenOrphanRestore: () -> Unit,
     onOpenBackups: (Boolean) -> Unit,
     onDeleteBackups: (Boolean) -> Unit,
+    onDeleteOrphanBackups: () -> Unit,
+    onUninstallUnbacked: () -> Unit,
 ) {
     val (available, total) = storage
     LazyColumn(
@@ -240,6 +242,21 @@ fun HomePage(
                         enabled = !busy,
                         modifier = Modifier.weight(1f)
                     ) { Text("删除云端备份") }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = onDeleteOrphanBackups,
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) { Text("删除未安装备份") }
+                    OutlinedButton(
+                        onClick = onUninstallUnbacked,
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) { Text("卸载未备份程序") }
                 }
             }
         }

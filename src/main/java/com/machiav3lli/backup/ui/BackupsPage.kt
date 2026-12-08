@@ -117,8 +117,11 @@ fun BackupsPage(
             if (entries.isEmpty()) {
                 item {
                     Text(
-                        text = if (remote) "云端还没有有效的备份。"
-                        else "还没有本地备份。回主页点「选择备份」。",
+                        text = when {
+                            restoreMode -> "所有程序都已安装，无需还原。"
+                            remote -> "云端还没有有效的备份。"
+                            else -> "还没有本地备份。回主页点「选择程序备份」。"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
