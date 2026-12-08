@@ -139,6 +139,15 @@ fun AppRoot() {
         appsKey++
     }
 
+    /** Bottom navigation must always land on a real tab, not on a sub page. */
+    fun goTab(index: Int) {
+        tab = index
+        appsMode = null
+        showLogs = false
+        showBackups = false
+        showBackupSettings = false
+    }
+
     val dirPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -317,19 +326,19 @@ fun AppRoot() {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                     NavigationBarItem(
                         selected = tab == 0,
-                        onClick = { tab = 0 },
+                        onClick = { goTab(0) },
                         icon = { Icon(Icons.Filled.Home, contentDescription = "主页") },
                         label = { Text("主页") }
                     )
                     NavigationBarItem(
                         selected = tab == 1,
-                        onClick = { tab = 1 },
+                        onClick = { goTab(1) },
                         icon = { Icon(Icons.Filled.Refresh, contentDescription = "云同步") },
                         label = { Text("云同步") }
                     )
                     NavigationBarItem(
                         selected = tab == 2,
-                        onClick = { tab = 2 },
+                        onClick = { goTab(2) },
                         icon = { Icon(Icons.Filled.Settings, contentDescription = "设置") },
                         label = { Text("设置") }
                     )
