@@ -60,6 +60,7 @@ fun AppsPage(
     onBack: () -> Unit,
     onBackup: (List<AppEntry>, Boolean, Boolean, Boolean, Boolean) -> Unit,
     onRestore: (List<BackupEngine.Entry>, Boolean, Boolean) -> Unit,
+    pendingOnly: Boolean = false,
 ) {
     val sourceEntries = remember(backups, cloudBackups, restoreSource) {
         if (restoreSource == SOURCE_CLOUD) cloudBackups else backups
@@ -86,7 +87,13 @@ fun AppsPage(
         if (checked) unchecked.remove(key) else unchecked[key] = true
     }
 
-    val filteredApps = apps.filter {
+    // apps that have no backup yet (neither local nor cloud)
+    val baseApps = if (pendingOnly) {
+        val backedUp = (backups + cloudBackups).map { it.pkg }.toSet()
+        apps.filter { it.pkg !in backedUp }
+    } else apps
+
+    val filteredApps = baseApps.filter {
         query.isEmpty() ||
                 it.label.contains(query, true) || it.pkg.contains(query, true)
     }
@@ -95,9 +102,9 @@ fun AppsPage(
                 it.label.contains(query, true) || it.pkg.contains(query, true)
     }
 
-    val selectedApps = apps.filter { isChecked(it.pkg) }
+    val selectedApps = baseApps.filter { isChecked(it.pkg) }
     val selectedBackups = latestBackups.filter { isChecked(it.dir) }
-    val total = if (restore) latestBackups.size else apps.size
+    val total = if (restore) latestBackups.size else baseApps.size
     val selectedCount = if (restore) selectedBackups.size else selectedApps.size
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -112,7 +119,11 @@ fun AppsPage(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (restore) "选择要还原的应用" else "选择要备份的应用",
+                    text = when {
+                        pendingOnly -> "待备份的应用"
+                        restore -> "选择要还原的应用"
+                        else -> "选择要备份的应用"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -126,7 +137,7 @@ fun AppsPage(
                 val allSelected = selectedCount == total && total > 0
                 if (allSelected) {
                     if (restore) latestBackups.forEach { unchecked[it.dir] = true }
-                    else apps.forEach { unchecked[it.pkg] = true }
+                    else baseApps.forEach { unchecked[it.pkg] = true }
                 } else {
                     unchecked.clear()
                 }
@@ -228,7 +239,8 @@ fun AppsPage(
                 if (filteredApps.isEmpty()) {
                     item {
                         Text(
-                            text = "没有应用（可能还没给 root，或过滤掉了系统应用）。",
+                            text = if (pendingOnly) "所有应用都已经有备份。"
+                            else "没有应用（可能还没给 root，或过滤掉了系统应用）。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp)

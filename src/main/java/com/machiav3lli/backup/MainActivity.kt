@@ -113,6 +113,7 @@ fun AppRoot() {
     var showLogs by remember { mutableStateOf(false) }
     var showBackupSettings by remember { mutableStateOf(false) }
     var showBackups by remember { mutableStateOf(false) }
+    var showOrphanRestore by remember { mutableStateOf(false) }
     var backupsRemote by remember { mutableStateOf(false) }
     var backupsDeleteMode by remember { mutableStateOf(false) }
     var askDeleteTarget by remember { mutableStateOf<Boolean?>(null) }
@@ -156,6 +157,7 @@ fun AppRoot() {
         appsMode = null
         showLogs = false
         showBackups = false
+        showOrphanRestore = false
         showBackupSettings = false
     }
 
@@ -267,6 +269,43 @@ fun AppRoot() {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             progressTitle = null
             reload()
+        }
+    }
+
+    fun restoreEntries(entries: List<BackupEngine.Entry>, apk: Boolean, data: Boolean) {
+        runTask("还原 ${entries.size} 个应用（${contentLabel(apk, data)}）") { log, tick ->
+            val target = CloudFactory.current()
+            var ok = 0
+            for ((index, original) in entries.withIndex()) {
+                tick(index, entries.size, original.label)
+                log(
+                    "[${index + 1}/${entries.size}] ${original.label}" +
+                            if (original.remote) "（云端）" else ""
+                )
+                var item = original
+                if (original.remote) {
+                    if (target == null) {
+                        log("  失败：云端未配置")
+                        continue
+                    }
+                    val fetched = CloudRestore.fetch(
+                        original,
+                        File(context.cacheDir, "cloud_restore"),
+                        target,
+                        log
+                    )
+                    if (fetched == null) {
+                        log("  失败：云端文件下载失败")
+                        continue
+                    }
+                    item = fetched
+                }
+                val result = BackupEngine.restore(item, apk, data, log)
+                if (result.isSuccess) ok++
+                else log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
+            }
+            log("完成：成功 $ok / ${entries.size}")
+            tick(entries.size, entries.size, "完成")
         }
     }
 
@@ -397,6 +436,7 @@ fun AppRoot() {
             appsMode != null -> appsMode = null
             showBackupSettings -> showBackupSettings = false
             showBackups      -> showBackups = false
+            showOrphanRestore -> showOrphanRestore = false
             showLogs         -> showLogs = false
             tab != 0         -> tab = 0
             else             -> activity?.finish()
@@ -440,6 +480,7 @@ fun AppRoot() {
                 mode != null -> AppsPage(
                     apps = apps,
                     restore = mode == 1,
+                    pendingOnly = mode == 2,
                     backups = backups,
                     cloudBackups = cloudBackups,
                     cloudLoading = cloudLoading,
@@ -505,42 +546,24 @@ fun AppRoot() {
                             tick(selected.size, selected.size, "完成")
                         }
                     },
-                    onRestore = { entries, apk, data ->
-                        runTask("还原 ${entries.size} 个应用（${contentLabel(apk, data)}）") { log, tick ->
-                            val target = CloudFactory.current()
-                            var ok = 0
-                            for ((index, original) in entries.withIndex()) {
-                                tick(index, entries.size, original.label)
-                                log(
-                                    "[${index + 1}/${entries.size}] ${original.label}" +
-                                            if (original.remote) "（云端）" else ""
-                                )
-                                var item = original
-                                if (original.remote) {
-                                    if (target == null) {
-                                        log("  失败：云端未配置")
-                                        continue
-                                    }
-                                    val fetched = CloudRestore.fetch(
-                                        original,
-                                        File(context.cacheDir, "cloud_restore"),
-                                        target,
-                                        log
-                                    )
-                                    if (fetched == null) {
-                                        log("  失败：云端文件下载失败")
-                                        continue
-                                    }
-                                    item = fetched
-                                }
-                                val result = BackupEngine.restore(item, apk, data, log)
-                                if (result.isSuccess) ok++
-                                else log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
-                            }
-                            log("完成：成功 $ok / ${entries.size}")
-                            tick(entries.size, entries.size, "完成")
-                        }
-                    }
+                    onRestore = { entries, apk, data -> restoreEntries(entries, apk, data) }
+                )
+
+                showOrphanRestore -> BackupsPage(
+                    entries = backups.filter { entry ->
+                        runCatching {
+                            context.packageManager.getPackageInfo(entry.pkg, 0)
+                        }.isFailure
+                    },
+                    remote = false,
+                    deleteMode = false,
+                    busy = progressTitle != null,
+                    onBack = { showOrphanRestore = false },
+                    onRestore = { entry -> restoreEntries(listOf(entry), Prefs.backupApk, Prefs.backupData) },
+                    onDeleteOne = { },
+                    onDeleteSelected = { },
+                    restoreMode = true,
+                    onRestoreSelected = { list, apk, data -> restoreEntries(list, apk, data) }
                 )
 
                 showLogs -> LogPage(
@@ -653,6 +676,8 @@ fun AppRoot() {
                         backupsDeleteMode = false
                         showBackups = true
                     },
+                    onOpenPending = { appsMode = 2 },
+                    onOpenOrphanRestore = { showOrphanRestore = true },
                     onDeleteBackups = { remote -> askDeleteTarget = remote }
                 )
 

@@ -90,6 +90,8 @@ fun HomePage(
     storage: Pair<Long, Long>,
     busy: Boolean,
     onOpenApps: (Boolean) -> Unit,
+    onOpenPending: () -> Unit,
+    onOpenOrphanRestore: () -> Unit,
     onOpenBackups: (Boolean) -> Unit,
     onDeleteBackups: (Boolean) -> Unit,
 ) {
@@ -197,11 +199,23 @@ fun HomePage(
                     OutlinedButton(
                         onClick = { onOpenApps(false) },
                         modifier = Modifier.weight(1f)
-                    ) { Text("选择备份") }
+                    ) { Text("选择程序备份") }
                     OutlinedButton(
                         onClick = { onOpenApps(true) },
                         modifier = Modifier.weight(1f)
-                    ) { Text("选择还原") }
+                    ) { Text("选择程序还原") }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = onOpenPending,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("待备份的应用") }
+                    OutlinedButton(
+                        onClick = onOpenOrphanRestore,
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("还原尚未安装") }
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

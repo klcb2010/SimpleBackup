@@ -55,10 +55,15 @@ fun BackupsPage(
     onRestore: (BackupEngine.Entry) -> Unit,
     onDeleteOne: (BackupEngine.Entry) -> Unit,
     onDeleteSelected: (List<BackupEngine.Entry>) -> Unit,
+    restoreMode: Boolean = false,
+    onRestoreSelected: (List<BackupEngine.Entry>, Boolean, Boolean) -> Unit = { _, _, _ -> },
 ) {
     var detail by remember { mutableStateOf<BackupEngine.Entry?>(null) }
     var askDelete by remember { mutableStateOf<List<BackupEngine.Entry>>(emptyList()) }
     var askSingle by remember { mutableStateOf(false) }
+    var doApk by remember { mutableStateOf(true) }
+    var doData by remember { mutableStateOf(true) }
+    val selectable = deleteMode || restoreMode
     // only unchecked items are stored, so everything is selected by default
     val unchecked = remember { mutableStateMapOf<String, Boolean>() }
     val selected = entries.filter { unchecked[it.dir] != true }
@@ -75,20 +80,22 @@ fun BackupsPage(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (deleteMode)
-                        (if (remote) "删除云端备份" else "删除本地备份")
-                    else (if (remote) "云端备份" else "本地备份"),
+                    text = when {
+                        restoreMode -> "还原尚未安装"
+                        deleteMode -> if (remote) "删除云端备份" else "删除本地备份"
+                        else -> if (remote) "云端备份" else "本地备份"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = if (deleteMode) "已选 ${selected.size} / ${entries.size}"
+                    text = if (selectable) "已选 ${selected.size} / ${entries.size}"
                     else "共 ${entries.size} 份",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            if (deleteMode && entries.isNotEmpty()) {
+            if (selectable && entries.isNotEmpty()) {
                 TextButton(onClick = {
                     val allSelected = selected.size == entries.size
                     if (allSelected) {
@@ -123,7 +130,7 @@ fun BackupsPage(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(
-                            if (deleteMode) {
+                            if (selectable) {
                                 Modifier.toggleable(
                                     value = isChecked,
                                     role = Role.Checkbox,
@@ -143,7 +150,7 @@ fun BackupsPage(
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (deleteMode) {
+                            if (selectable) {
                                 Checkbox(checked = isChecked, onCheckedChange = null)
                                 Spacer(Modifier.width(4.dp))
                             }
@@ -190,7 +197,7 @@ fun BackupsPage(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (!deleteMode) {
+                        if (!selectable) {
                             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton(onClick = { onRestore(entry) }, enabled = !busy) {
@@ -209,18 +216,55 @@ fun BackupsPage(
             }
         }
 
-        if (deleteMode && entries.isNotEmpty()) {
+        if (restoreMode) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "包含",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(onClick = { doApk = !doApk }) {
+                    Text(if (doApk) "程序 ✓" else "程序")
+                }
+                TextButton(onClick = { doData = !doData }) {
+                    Text(if (doData) "数据 ✓" else "数据")
+                }
+                if (!doApk && !doData) {
+                    Text(
+                        text = "至少选一项",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        }
+
+        if (selectable && entries.isNotEmpty()) {
             Button(
                 onClick = {
-                    askSingle = false
-                    askDelete = selected.toList()
+                    if (restoreMode) {
+                        onRestoreSelected(selected.toList(), doApk, doData)
+                    } else {
+                        askSingle = false
+                        askDelete = selected.toList()
+                    }
                 },
-                enabled = !busy && selected.isNotEmpty(),
+                enabled = !busy && selected.isNotEmpty() &&
+                        (if (restoreMode) (doApk || doData) else true),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp)
             ) {
-                Text("删除选中（${selected.size}）")
+                Text(
+                    if (restoreMode) "还原选中（${selected.size}）"
+                    else "删除选中（${selected.size}）"
+                )
             }
         }
     }
