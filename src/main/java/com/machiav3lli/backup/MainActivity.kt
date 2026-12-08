@@ -144,8 +144,11 @@ fun AppRoot() {
     ) { uri ->
         if (uri != null) {
             val path = treeUriToPath(context, uri)
+            val pathError = path?.let { Prefs.backupDirError(it) }
             if (path == null) {
                 toast = "这个位置无法转换成路径，请手动输入（例如 /sdcard/backups）"
+            } else if (pathError != null) {
+                toast = pathError
             } else {
                 Prefs.backupDir = path
                 if (Shell.rootAvailable()) Shell.mkdirs(path)
@@ -195,7 +198,10 @@ fun AppRoot() {
         val logFile = Logging.begin(title)
         scope.launch {
             val log: (String) -> Unit = { line ->
-                progress = (progress ?: "") + line + "\n"
+                val lines = (progress ?: "").trimEnd('\n').lines()
+                val kept = if (lines.size > 200) lines.takeLast(180).joinToString("\n")
+                else lines.joinToString("\n")
+                progress = if (kept.isEmpty()) "$line\n" else "$kept\n$line\n"
                 Logging.append(logFile, line)
             }
             val result = withContext(Dispatchers.IO) {
@@ -220,6 +226,12 @@ fun AppRoot() {
 
     fun backupAll() {
         runTask("备份全部应用") { log ->
+            val dirError = Prefs.backupDirError(Prefs.backupDir)
+            if (dirError != null) {
+                log("错误：$dirError")
+                log("请到 设置 → 备份目录 改成子目录，例如 /storage/emulated/0/backups")
+                return@runTask
+            }
             val targets = apps.filter { !(it.pkg == context.packageName) }
             log("共 ${targets.size} 个应用")
             var ok = 0
@@ -392,17 +404,48 @@ fun AppRoot() {
                     onRefreshCloud = { loadCloudBackups() },
                     busy = progress != null,
                     onBack = { appsMode = null },
-                    onBackup = { selected, apk, data ->
-                        runTask("备份 ${selected.size} 个应用（${contentLabel(apk, data)}）") { log ->
+                    onBackup = { selected, apk, data, where ->
+                        val whereLabel = when (where) {
+                            "cloud" -> "云端"
+                            "both"  -> "设备 + 云端"
+                            else    -> "设备"
+                        }
+                        runTask(
+                            "备份 ${selected.size} 个应用（${contentLabel(apk, data)} → $whereLabel）"
+                        ) { log ->
+                            val dirError = Prefs.backupDirError(Prefs.backupDir)
+                            if (dirError != null) {
+                                log("错误：$dirError")
+                                log("请到 设置 → 备份目录 改成子目录，例如 /storage/emulated/0/backups")
+                                return@runTask
+                            }
+                            val cloud = if (where == "device") null else CloudFactory.current()
+                            if (where != "device" && cloud == null) {
+                                log("云端未配置，本次只备份到设备")
+                            }
                             var ok = 0
                             for ((index, app) in selected.withIndex()) {
                                 log("[${index + 1}/${selected.size}] ${app.label}")
                                 val result = BackupEngine.backup(
-                                    context, Prefs.backupDir, app,
-                                    apk, data, log
+                                    context, Prefs.backupDir, app, apk, data, log
                                 )
-                                if (result.isSuccess) ok++
-                                else log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
+                                val entry = result.getOrNull()
+                                if (entry == null) {
+                                    log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
+                                    continue
+                                }
+                                ok++
+                                if (cloud != null && where != "device") {
+                                    val uploaded = CloudSync.uploadEntry(entry, cloud, log)
+                                    if (!uploaded) {
+                                        log("  已备份到设备，但上传云端失败")
+                                    } else if (where == "cloud") {
+                                        if (BackupEngine.delete(entry)) log("  已删除本地副本")
+                                    }
+                                }
+                            }
+                            if (cloud != null && where != "device") {
+                                CloudSync.publishIndex(Prefs.backupDir, cloud)
                             }
                             log("完成：成功 $ok / ${selected.size}")
                         }
@@ -505,9 +548,14 @@ fun AppRoot() {
                     backupDir = Prefs.backupDir,
                     appsCount = apps.size,
                     onSaveDir = { dir ->
-                        Prefs.backupDir = dir
-                        if (Shell.rootAvailable()) Shell.mkdirs(Prefs.backupDir)
-                        reload()
+                        val error = Prefs.backupDirError(dir)
+                        if (error != null) {
+                            toast = error
+                        } else {
+                            Prefs.backupDir = dir
+                            if (Shell.rootAvailable()) Shell.mkdirs(Prefs.backupDir)
+                            reload()
+                        }
                     },
                     onUseDefaultDir = {
                         Prefs.backupDir = Prefs.defaultBackupDir(context)

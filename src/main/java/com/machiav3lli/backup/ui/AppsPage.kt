@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.machiav3lli.backup.AppEntry
 import com.machiav3lli.backup.BackupEngine
+import com.machiav3lli.backup.Prefs
 
 const val SOURCE_LOCAL = 0
 const val SOURCE_CLOUD = 1
@@ -58,7 +59,7 @@ fun AppsPage(
     onRefreshCloud: () -> Unit,
     busy: Boolean,
     onBack: () -> Unit,
-    onBackup: (List<AppEntry>, Boolean, Boolean) -> Unit,
+    onBackup: (List<AppEntry>, Boolean, Boolean, String) -> Unit,
     onRestore: (List<BackupEngine.Entry>, Boolean, Boolean) -> Unit,
 ) {
     val sourceEntries = remember(backups, cloudBackups, restoreSource) {
@@ -77,6 +78,8 @@ fun AppsPage(
     // what to include, everything selected by default
     var doApk by remember { mutableStateOf(true) }
     var doData by remember { mutableStateOf(true) }
+    // where to put the backup: local device, cloud, or both
+    var where by remember { mutableStateOf(Prefs.backupTarget) }
     // only *unchecked* keys are stored: everything is selected by default and a
     // tap is always reflected immediately, no matter what the list state is
     val unchecked = remember { mutableStateMapOf<String, Boolean>() }
@@ -266,6 +269,25 @@ fun AppsPage(
             }
         }
 
+        if (!restore) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "位置",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                SourceButton("设备", where == "device") { where = "device" }
+                SourceButton("云端", where == "cloud") { where = "cloud" }
+                SourceButton("两者", where == "both") { where = "both" }
+            }
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -275,7 +297,7 @@ fun AppsPage(
             Button(
                 onClick = {
                     if (restore) onRestore(selectedBackups, doApk, doData)
-                    else onBackup(selectedApps, doApk, doData)
+                    else onBackup(selectedApps, doApk, doData, where)
                 },
                 enabled = !busy && selectedCount > 0 && (doApk || doData),
                 modifier = Modifier.fillMaxWidth()

@@ -33,6 +33,27 @@ object Prefs {
         get() = sp.getString(KEY_BACKUP_DIR, "") ?: ""
         set(value) = sp.edit().putString(KEY_BACKUP_DIR, value.trim()).apply()
 
+    /** device | cloud | both */
+    var backupTarget: String
+        get() = sp.getString(KEY_BACKUP_TARGET, "device") ?: "device"
+        set(value) = sp.edit().putString(KEY_BACKUP_TARGET, value).apply()
+
+    /** Returns an error message when [path] must not be used as backup dir. */
+    fun backupDirError(path: String): String? {
+        val cleaned = path.trim().trimEnd('/')
+        if (cleaned.isEmpty()) return "路径不能为空"
+        val storage = android.os.Environment.getExternalStorageDirectory()
+            .absolutePath.trimEnd('/')
+        val forbidden = setOf(
+            "", "/", "/storage", "/sdcard", "/data", "/data/data", "/system",
+            storage, "$storage/Android", "$storage/Android/data", "$storage/DCIM", "$storage/Download"
+        )
+        if (cleaned in forbidden) {
+            return "这是系统目录，请选择或填写一个子目录，例如 $storage/backups"
+        }
+        return null
+    }
+
     var backupApk: Boolean
         get() = sp.getBoolean(KEY_BACKUP_APK, true)
         set(value) = sp.edit().putBoolean(KEY_BACKUP_APK, value).apply()
@@ -158,6 +179,7 @@ object Prefs {
     }
 
     private const val KEY_BACKUP_DIR = "backup.dir"
+    private const val KEY_BACKUP_TARGET = "backup.target"
     private const val KEY_BACKUP_APK = "backup.apk"
     private const val KEY_BACKUP_DATA = "backup.data"
     private const val KEY_INCLUDE_SYSTEM = "backup.system"

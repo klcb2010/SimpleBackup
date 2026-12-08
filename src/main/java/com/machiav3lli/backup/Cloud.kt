@@ -274,46 +274,67 @@ object CloudSync {
      */
     fun sync(root: String, target: CloudTarget, log: (String) -> Unit): Result<Summary> {
         if (root.isEmpty()) return Result.failure(Exception("备份目录未设置"))
-        if (!Shell.isDir(root)) return Result.failure(Exception("备份目录不存在：$root"))
+        Prefs.backupDirError(root)?.let { return Result.failure(Exception(it)) }
         log("扫描本地备份")
-        val listing = Shell.run(
-            "cd '$root' && find . -type f 2>/dev/null",
-            900
-        )
-        if (!listing.ok) return Result.failure(Exception("无法读取本地备份：${listing.output.take(200)}"))
-        val files = listing.output.lines()
-            .map { it.trim() }
-            .filter { it.startsWith("./") }
-            .map { it.removePrefix("./") }
-        if (files.isEmpty()) return Result.failure(Exception("本地没有可同步的备份文件"))
-
-        val cloudFolder = Prefs.cloudFolder.trim('/').ifEmpty { "CloudBackup" }
-        val created = HashSet<String>()
-        var done = 0
+        val entries = BackupEngine.listBackups(root)
+        if (entries.isEmpty()) {
+            return Result.failure(Exception("$root 里没有备份，看起来不是备份目录"))
+        }
+        log("发现 ${entries.size} 份备份")
+        var files = 0
         var bytes = 0L
-        for (relative in files) {
-            val remotePath = "$cloudFolder/$relative"
-            val data = Shell.readBytes("$root/$relative")
-            if (data == null) {
-                log("跳过（读不到）$relative")
-                continue
+        for (entry in entries) {
+            val ok = uploadEntry(entry, target, log) {
+                files++
+                bytes += it
             }
-            val parent = remotePath.substringBeforeLast('/', "")
-            if (parent.isNotEmpty() && created.add(parent)) {
-                runCatching { target.ensureDir(parent) }
-                    .onFailure { return Result.failure(Exception("创建云端目录失败：${it.message}")) }
-            }
-            runCatching { target.upload(remotePath, data) }
-                .onFailure { return Result.failure(Exception("上传 $relative 失败：${it.message}")) }
-            done++
-            bytes += data.size
-            log("↑ $relative (${data.size / 1024} KB)")
+            if (!ok) return Result.failure(Exception("上传失败，详见上方日志"))
         }
-        // publish the catalog so the restore screen can list cloud backups
+        publishIndex(root, target)
+        return Result.success(Summary(files, bytes))
+    }
+
+    /** Uploads one backup (info.json + apk/ + data + ssaid). */
+    fun uploadEntry(
+        entry: BackupEngine.Entry,
+        target: CloudTarget,
+        log: (String) -> Unit,
+        onFile: (Long) -> Unit = {},
+    ): Boolean {
+        val folder = Prefs.cloudFolder.trim('/').ifEmpty { "CloudBackup" }
+        val remoteDir = "$folder/${entry.pkg}/${entry.stamp}"
+        return try {
+            target.ensureDir(remoteDir)
+            val items = ArrayList<Pair<String, String>>()
+            items.add("info.json" to "info.json")
+            if (entry.hasData) items.add(entry.dataFile to entry.dataFile)
+            if (entry.hasSsaid) items.add("ssaid.txt" to "ssaid.txt")
+            if (entry.hasApk) {
+                target.ensureDir("$remoteDir/apk")
+                for (apk in Shell.list("${entry.dir}/apk").filter { it.endsWith(".apk") }) {
+                    items.add("apk/$apk" to "apk/$apk")
+                }
+            }
+            for ((local, remote) in items) {
+                val data = Shell.readBytes("${entry.dir}/$local")
+                    ?: throw Exception("读不到 $local")
+                target.upload("$remoteDir/$remote", data)
+                log("↑ ${entry.pkg}/${entry.stamp}/$remote (${data.size / 1024} KB)")
+                onFile(data.size.toLong())
+            }
+            true
+        } catch (t: Throwable) {
+            log("上传失败（${entry.pkg}/${entry.stamp}）：${t.message}")
+            false
+        }
+    }
+
+    /** Refreshes index.json from what is currently on disk. */
+    fun publishIndex(root: String, target: CloudTarget) {
+        val folder = Prefs.cloudFolder.trim('/').ifEmpty { "CloudBackup" }
         runCatching {
-            target.upload("$cloudFolder/index.json", CloudCatalog.buildIndex(root, cloudFolder))
+            target.upload("$folder/${CloudCatalog.INDEX_NAME}", CloudCatalog.buildIndex(root, folder))
         }
-        return Result.success(Summary(done, bytes))
     }
 }
 
@@ -325,13 +346,13 @@ object CloudSync {
  * older build) the directory tree is walked instead.
  */
 object CloudCatalog {
-    private const val INDEX = "index.json"
+    const val INDEX_NAME = "index.json"
 
     fun folder(): String = Prefs.cloudFolder.trim('/').ifEmpty { "CloudBackup" }
 
     fun load(target: CloudTarget, log: (String) -> Unit): Result<List<BackupEngine.Entry>> = try {
         val folder = folder()
-        val indexRaw = runCatching { target.read("$folder/$INDEX") }.getOrNull()
+        val indexRaw = runCatching { target.read("$folder/$INDEX_NAME") }.getOrNull()
         if (indexRaw != null) {
             val parsed = parseIndex(indexRaw)
             if (parsed.isNotEmpty()) {
