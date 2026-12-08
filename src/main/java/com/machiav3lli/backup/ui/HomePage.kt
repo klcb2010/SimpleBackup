@@ -85,7 +85,6 @@ fun HomePage(
     busy: Boolean,
     onBackupAll: () -> Unit,
     onOpenApps: (Boolean) -> Unit,
-    onSync: () -> Unit,
     onOpenBackups: () -> Unit,
 ) {
     val (available, total) = storage
@@ -204,12 +203,7 @@ fun HomePage(
                         modifier = Modifier.weight(1f)
                     ) { Text("全部备份") }
                 }
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = onSync,
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("同步到云端") }
+
             }
         }
 

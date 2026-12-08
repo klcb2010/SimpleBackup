@@ -501,20 +501,6 @@ fun AppRoot() {
                         if (restore) restoreSource = SOURCE_LOCAL
                         appsMode = if (restore) 1 else 0
                     },
-                    onSync = {
-                        val target = CloudFactory.current()
-                        if (target == null) {
-                            toast = "还没有配置云端，请到「云同步」页配置"
-                        } else {
-                            runTask("同步到云端") { log ->
-                                val result = CloudSync.sync(Prefs.backupDir, target, log)
-                                result.exceptionOrNull()?.let { log("失败：" + (it.message ?: "")) }
-                                result.getOrNull()?.let {
-                                    log("完成：${it.files} 个文件，${it.bytes / 1024 / 1024} MB")
-                                }
-                            }
-                        }
-                    },
                     onOpenBackups = { showBackups = true }
                 )
 
