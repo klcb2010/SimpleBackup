@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -25,6 +26,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,15 +85,15 @@ fun SectionCard(
 fun HomePage(
     appsCount: Int,
     backups: List<BackupEngine.Entry>,
+    cloudCount: Int,
     rootOk: Boolean?,
     storage: Pair<Long, Long>,
     busy: Boolean,
     onOpenApps: (Boolean) -> Unit,
-    onOpenLocal: () -> Unit,
-    onOpenCloud: () -> Unit,
-    onDeleteLocal: () -> Unit,
-    onDeleteCloud: () -> Unit,
+    onOpenBackups: (Boolean) -> Unit,
+    onDeleteBackups: (Boolean) -> Unit,
 ) {
+    var localTarget by remember { mutableStateOf(true) }
     val (available, total) = storage
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -111,7 +116,7 @@ fun HomePage(
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MiniCard(
                     modifier = Modifier.weight(1f),
                     label = "ROOT",
@@ -134,8 +139,14 @@ fun HomePage(
                 )
                 MiniCard(
                     modifier = Modifier.weight(1f),
-                    label = "备份",
+                    label = "本地",
                     value = "${backups.size} 份",
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                MiniCard(
+                    modifier = Modifier.weight(1f),
+                    label = "云端",
+                    value = "$cloudCount 份",
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
@@ -183,6 +194,19 @@ fun HomePage(
 
         item {
             SectionCard(title = "快捷操作") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "目标",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    TargetButton("本地", localTarget) { localTarget = true }
+                    TargetButton("云端", !localTarget) { localTarget = false }
+                }
+                Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
                         onClick = { onOpenApps(false) },
@@ -196,31 +220,17 @@ fun HomePage(
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
-                        onClick = onOpenLocal,
+                        onClick = { onOpenBackups(!localTarget) },
                         modifier = Modifier.weight(1f)
-                    ) { Text("查看本地备份") }
+                    ) { Text("查看备份") }
                     OutlinedButton(
-                        onClick = onOpenCloud,
+                        onClick = { onDeleteBackups(!localTarget) },
                         enabled = !busy,
                         modifier = Modifier.weight(1f)
-                    ) { Text("查看云端备份") }
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        onClick = onDeleteLocal,
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f)
-                    ) { Text("删除本地备份") }
-                    OutlinedButton(
-                        onClick = onDeleteCloud,
-                        enabled = !busy,
-                        modifier = Modifier.weight(1f)
-                    ) { Text("删除云端备份") }
+                    ) { Text("删除备份") }
                 }
             }
         }
-
     }
 }
 
@@ -236,7 +246,7 @@ private fun MiniCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(16.dp),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 14.dp)) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
@@ -249,5 +259,25 @@ private fun MiniCard(
                 color = color
             )
         }
+    }
+}
+
+@Composable
+private fun TargetButton(label: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+    if (selected) {
+        Button(
+            onClick = onClick,
+            modifier = Modifier.height(36.dp),
+            shape = shape,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
+        ) { Text(label, style = MaterialTheme.typography.labelMedium) }
+    } else {
+        OutlinedButton(
+            onClick = onClick,
+            modifier = Modifier.height(36.dp),
+            shape = shape,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
+        ) { Text(label, style = MaterialTheme.typography.labelMedium) }
     }
 }

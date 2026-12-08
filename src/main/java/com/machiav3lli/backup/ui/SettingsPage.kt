@@ -35,6 +35,7 @@ fun SettingsPage(
     onPickDir: () -> Unit,
     onOpenBackupSettings: () -> Unit,
     onOpenLogs: () -> Unit,
+    onRetentionChange: (Int) -> Unit,
     onSaveDir: (String) -> Unit,
     onUseDefaultDir: () -> Unit,
     onClearAll: () -> Unit,
@@ -45,6 +46,7 @@ fun SettingsPage(
     var data by remember { mutableStateOf(Prefs.backupData) }
     var system by remember { mutableStateOf(Prefs.includeSystem) }
     var maxBackups by remember { mutableStateOf(Prefs.maxBackupsPerApp) }
+    var retention by remember { mutableStateOf(Prefs.logRetentionDays) }
 
     LaunchedEffect(backupDir) {
         dir = backupDir
@@ -201,13 +203,26 @@ fun SettingsPage(
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(
-                            text = "自动清理：" + if (Prefs.logRetentionDays == 0) "永久保留"
-                            else "${Prefs.logRetentionDays} 天",
+                            text = "自动清理：" + if (retention == 0) "永久保留"
+                            else "$retention 天",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     OutlinedButton(onClick = onOpenLogs) { Text("查看") }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(1, 3, 7, 0).forEach { days ->
+                        CountButton(
+                            modifier = Modifier.weight(1f),
+                            label = if (days == 0) "永久" else "$days 天",
+                            selected = retention == days
+                        ) {
+                            retention = days
+                            onRetentionChange(days)
+                        }
+                    }
                 }
             }
         }
@@ -228,7 +243,7 @@ fun SettingsPage(
         item {
             SectionCard(title = "关于") {
                 Text(
-                    text = "云备份 " + BuildConfig.VERSION_NAME,
+                    text = "简单备份 " + BuildConfig.VERSION_NAME,
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Spacer(Modifier.height(6.dp))

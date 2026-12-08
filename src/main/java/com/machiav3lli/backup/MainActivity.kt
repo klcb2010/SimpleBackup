@@ -11,8 +11,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,7 +22,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -95,7 +95,10 @@ fun AppRoot() {
     var backups by remember { mutableStateOf<List<BackupEngine.Entry>>(emptyList()) }
     var rootOk by remember { mutableStateOf<Boolean?>(null) }
     var storage by remember { mutableStateOf(0L to 0L) }
-    var progress by remember { mutableStateOf<String?>(null) }
+    var progressTitle by remember { mutableStateOf<String?>(null) }
+    var progressDone by remember { mutableStateOf(0) }
+    var progressTotal by remember { mutableStateOf(0) }
+    var progressMessage by remember { mutableStateOf("") }
     var toast by remember { mutableStateOf<String?>(null) }
     var appsKey by remember { mutableStateOf(0) }
     var backupsKey by remember { mutableStateOf(0) }
@@ -189,6 +192,18 @@ fun AppRoot() {
         }
     }
 
+    LaunchedEffect(backupsKey, tab) {
+        if (tab != 0) return@LaunchedEffect
+        val target = CloudFactory.current() ?: return@LaunchedEffect
+        if (cloudLoading) return@LaunchedEffect
+        cloudLoading = true
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching { CloudCatalog.load(target) { } }.getOrNull()
+        }
+        cloudLoading = false
+        if (loaded != null) cloudBackups = loaded
+    }
+
     LaunchedEffect(showBackups, backupsRemote) {
         if (showBackups && backupsRemote && cloudBackups.isEmpty() && !cloudLoading) {
             loadCloudBackups()
@@ -203,21 +218,27 @@ fun AppRoot() {
         }
     }
 
-    fun runTask(title: String, block: (log: (String) -> Unit) -> Unit) {
-        if (progress != null) return
-        progress = title + "\n"
+    fun runTask(
+        title: String,
+        block: (log: (String) -> Unit, tick: (Int, Int, String) -> Unit) -> Unit,
+    ) {
+        if (progressTitle != null) return
+        progressTitle = title
+        progressDone = 0
+        progressTotal = 0
+        progressMessage = ""
         val logFile = Logging.begin(title)
         scope.launch {
             val log: (String) -> Unit = { line ->
-                val lines = (progress ?: "").trimEnd('\n').lines()
-                val kept = if (lines.size > 200) lines.takeLast(180).joinToString("\n")
-                else lines.joinToString("\n")
-                progress = if (kept.isEmpty()) "$line\n" else "$kept\n$line\n"
+                progressMessage = line
                 Logging.append(logFile, line)
             }
-            val result = withContext(Dispatchers.IO) {
-                runCatching { block(log) }
+            val tick: (Int, Int, String) -> Unit = { done, total, msg ->
+                progressDone = done
+                progressTotal = total
+                if (msg.isNotEmpty()) progressMessage = msg
             }
+            val result = withContext(Dispatchers.IO) { runCatching { block(log, tick) } }
             result.exceptionOrNull()?.let { log("错误：" + (it.message ?: it.toString())) }
             Logging.end(logFile)
             if (logFile == null) {
@@ -227,16 +248,13 @@ fun AppRoot() {
                 Logging.cleanup(Prefs.logRetentionDays)
                 Logging.list()
             }
+            progressTitle = null
             reload()
         }
     }
 
-    LaunchedEffect(showLogs) {
-        if (showLogs) logs = withContext(Dispatchers.IO) { Logging.list() }
-    }
-
     fun backupAll() {
-        runTask("备份全部应用") { log ->
+        runTask("备份全部应用") { log, tick ->
             val dirError = Prefs.backupDirError(Prefs.backupDir)
             if (dirError != null) {
                 log("错误：$dirError")
@@ -247,6 +265,7 @@ fun AppRoot() {
             log("共 ${targets.size} 个应用")
             var ok = 0
             for ((index, app) in targets.withIndex()) {
+                tick(index, targets.size, app.label)
                 log("[${index + 1}/${targets.size}] ${app.label}")
                 val result = BackupEngine.backup(
                     context, Prefs.backupDir, app,
@@ -255,25 +274,42 @@ fun AppRoot() {
                 if (result.isSuccess) ok++ else log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
             }
             log("完成：成功 $ok / ${targets.size}")
-            progress = (progress ?: "") + "\n[点击关闭]"
+            tick(targets.size, targets.size, "完成")
         }
     }
 
-    val pendingProgress = progress
-    if (pendingProgress != null) {
+    val pendingTitle = progressTitle
+    if (pendingTitle != null) {
         AlertDialog(
-            onDismissRequest = { progress = null },
-            confirmButton = {
-                TextButton(onClick = { progress = null }) { Text("关闭") }
-            },
-            title = { Text("执行中") },
+            onDismissRequest = { },
+            confirmButton = { },
+            title = { Text(pendingTitle) },
             text = {
-                Column(modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                    Text(
-                        text = pendingProgress,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Column {
+                    if (progressTotal > 0) {
+                        Text(
+                            text = "已完成 $progressDone / $progressTotal",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        LinearProgressIndicator(
+                            progress = {
+                                (progressDone.toFloat() / progressTotal).coerceIn(0f, 1f)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    if (progressMessage.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = progressMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3
+                        )
+                    }
                 }
             }
         )
@@ -370,7 +406,7 @@ fun AppRoot() {
                         restoreSource = source
                         if (source == SOURCE_CLOUD) loadCloudBackups()
                     },
-                    busy = progress != null,
+                    busy = progressTitle != null,
                     onBack = { appsMode = null },
                     onBackup = { selected, apk, data, toDevice, toCloud ->
                         val where = when {
@@ -385,7 +421,7 @@ fun AppRoot() {
                         }
                         runTask(
                             "备份 ${selected.size} 个应用（${contentLabel(apk, data)} → $whereLabel）"
-                        ) { log ->
+                        ) { log, tick ->
                             val dirError = Prefs.backupDirError(Prefs.backupDir)
                             if (dirError != null) {
                                 log("错误：$dirError")
@@ -398,6 +434,7 @@ fun AppRoot() {
                             }
                             var ok = 0
                             for ((index, app) in selected.withIndex()) {
+                                tick(index, selected.size, app.label)
                                 log("[${index + 1}/${selected.size}] ${app.label}")
                                 val result = BackupEngine.backup(
                                     context, Prefs.backupDir, app, apk, data, log
@@ -423,13 +460,15 @@ fun AppRoot() {
                                 CloudSync.publishIndex(Prefs.backupDir, cloud)
                             }
                             log("完成：成功 $ok / ${selected.size}")
+                            tick(selected.size, selected.size, "完成")
                         }
                     },
                     onRestore = { entries, apk, data ->
-                        runTask("还原 ${entries.size} 个应用（${contentLabel(apk, data)}）") { log ->
+                        runTask("还原 ${entries.size} 个应用（${contentLabel(apk, data)}）") { log, tick ->
                             val target = CloudFactory.current()
                             var ok = 0
                             for ((index, original) in entries.withIndex()) {
+                                tick(index, entries.size, original.label)
                                 log(
                                     "[${index + 1}/${entries.size}] ${original.label}" +
                                             if (original.remote) "（云端）" else ""
@@ -457,8 +496,32 @@ fun AppRoot() {
                                 else log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
                             }
                             log("完成：成功 $ok / ${entries.size}")
+                            tick(entries.size, entries.size, "完成")
                         }
                     }
+                )
+
+                showLogs -> LogPage(
+                    logs = logs,
+                    retentionDays = Prefs.logRetentionDays,
+                    onRetentionChange = { days ->
+                        Prefs.logRetentionDays = days
+                        Logging.cleanup(days)
+                        logs = Logging.list()
+                        toast = if (days == 0) "日志不自动清理" else "日志保留 $days 天"
+                    },
+                    onOpen = { entry -> logDetail = entry.name to Logging.read(entry.name) },
+                    onDelete = { entry ->
+                        Logging.delete(entry.name)
+                        logs = Logging.list()
+                        toast = "已删除该条日志"
+                    },
+                    onClear = {
+                        Logging.clear()
+                        logs = Logging.list()
+                        toast = "日志已清空"
+                    },
+                    onBack = { showLogs = false }
                 )
 
                 showBackupSettings -> BackupSettingsPage(onBack = { showBackupSettings = false })
@@ -467,10 +530,10 @@ fun AppRoot() {
                     entries = if (backupsRemote) cloudBackups else backups,
                     remote = backupsRemote,
                     deleteMode = backupsDeleteMode,
-                    busy = progress != null,
+                    busy = progressTitle != null,
                     onBack = { showBackups = false },
                     onRestore = { entry ->
-                        runTask("还原 ${entry.label}") { log ->
+                        runTask("还原 ${entry.label}") { log, tick ->
                             val target = CloudFactory.current()
                             var item = entry
                             if (entry.remote) {
@@ -494,7 +557,7 @@ fun AppRoot() {
                         }
                     },
                     onDeleteOne = { entry ->
-                        runTask("删除备份 ${entry.label}") { log ->
+                        runTask("删除备份 ${entry.label}") { log, tick ->
                             if (entry.remote) {
                                 val target = CloudFactory.current()
                                 if (target == null) {
@@ -512,11 +575,12 @@ fun AppRoot() {
                         }
                     },
                     onDeleteSelected = { list ->
-                        runTask("删除 ${list.size} 份备份") { log ->
+                        runTask("删除 ${list.size} 份备份") { log, tick ->
                             val target = CloudFactory.current()
                             var ok = 0
                             val removed = ArrayList<String>()
-                            for (item in list) {
+                            for ((index, item) in list.withIndex()) {
+                                tick(index, list.size, item.label)
                                 val done = if (item.remote) {
                                     if (target == null) false else target.delete(item.dir)
                                 } else {
@@ -533,6 +597,7 @@ fun AppRoot() {
                                 cloudBackups = cloudBackups.filter { it.dir !in removed }
                             }
                             log("完成：删除 $ok / ${list.size}")
+                            tick(list.size, list.size, "完成")
                         }
                     }
                 )
@@ -540,43 +605,34 @@ fun AppRoot() {
                 tab == 0 -> HomePage(
                     appsCount = apps.size,
                     backups = backups,
+                    cloudCount = cloudBackups.size,
                     rootOk = rootOk,
                     storage = storage,
-                    busy = progress != null,
+                    busy = progressTitle != null,
                     onOpenApps = { restore ->
                         if (restore) restoreSource = SOURCE_LOCAL
                         appsMode = if (restore) 1 else 0
                     },
-                    onOpenLocal = {
-                        backupsRemote = false
+                    onOpenBackups = { remote ->
+                        backupsRemote = remote
                         backupsDeleteMode = false
                         showBackups = true
                     },
-                    onOpenCloud = {
-                        backupsRemote = true
-                        backupsDeleteMode = false
-                        showBackups = true
-                    },
-                    onDeleteLocal = {
-                        backupsRemote = false
-                        backupsDeleteMode = true
-                        showBackups = true
-                    },
-                    onDeleteCloud = {
-                        backupsRemote = true
+                    onDeleteBackups = { remote ->
+                        backupsRemote = remote
                         backupsDeleteMode = true
                         showBackups = true
                     }
                 )
 
                 tab == 1 -> CloudPage(
-                    busy = progress != null,
+                    busy = progressTitle != null,
                     onTest = {
                         val target = CloudFactory.current()
                         if (target == null) {
                             toast = "请先填写并保存云端配置"
                         } else {
-                            runTask("测试连接") { log ->
+                            runTask("测试连接") { log, tick ->
                                 val result = runCatching { target.test() }
                                 result.onSuccess { log(it) }
                                 result.onFailure { log("失败：" + (it.message ?: "")) }
@@ -588,7 +644,7 @@ fun AppRoot() {
                         if (target == null) {
                             toast = "请先填写并保存云端配置"
                         } else {
-                            runTask("同步到云端") { log ->
+                            runTask("同步到云端") { log, tick ->
                                 val result = CloudSync.sync(
                                     Prefs.backupDir, target, File(context.cacheDir, "cloud_sync"), log
                                 )
@@ -622,8 +678,14 @@ fun AppRoot() {
                     onPickDir = { dirPicker.launch(null) },
                     onOpenBackupSettings = { showBackupSettings = true },
                     onOpenLogs = { showLogs = true },
+                    onRetentionChange = { days ->
+                        Prefs.logRetentionDays = days
+                        Logging.cleanup(days)
+                        logs = Logging.list()
+                        toast = if (days == 0) "日志永久保留" else "日志保留 $days 天"
+                    },
                     onClearAll = {
-                        runTask("删除全部备份") { log ->
+                        runTask("删除全部备份") { log, tick ->
                             val root = Prefs.backupDir
                             log("删除 $root 下的所有备份")
                             if (Shell.delete(root)) {
