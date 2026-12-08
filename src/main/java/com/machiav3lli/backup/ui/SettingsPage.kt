@@ -46,6 +46,7 @@ fun SettingsPage(
     var system by remember { mutableStateOf(Prefs.includeSystem) }
     var maxBackups by remember { mutableStateOf(Prefs.maxBackupsPerApp) }
     var retention by remember { mutableStateOf(Prefs.logRetentionDays) }
+    var keepAwake by remember { mutableStateOf(Prefs.keepAwake) }
 
     LaunchedEffect(backupDir) {
         dir = backupDir
@@ -139,6 +140,20 @@ fun SettingsPage(
                     Prefs.includeSystem = it
                     onRefresh()
                 }
+            }
+        }
+
+        item {
+            SectionCard(title = "运行") {
+                SwitchRow("备份还原不息屏", keepAwake) {
+                    keepAwake = it
+                    Prefs.keepAwake = it
+                }
+                Text(
+                    text = "开启后，备份或还原进行中屏幕保持常亮。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 

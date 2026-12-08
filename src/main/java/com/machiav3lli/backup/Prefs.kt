@@ -105,6 +105,11 @@ object Prefs {
         get() = sp.getBoolean(KEY_ALLOW_DOWNGRADE, true)
         set(value) = sp.edit().putBoolean(KEY_ALLOW_DOWNGRADE, value).apply()
 
+    /** keep the screen on while a backup/restore task is running */
+    var keepAwake: Boolean
+        get() = sp.getBoolean(KEY_KEEP_AWAKE, false)
+        set(value) = sp.edit().putBoolean(KEY_KEEP_AWAKE, value).apply()
+
     var includeSystem: Boolean
         get() = sp.getBoolean(KEY_INCLUDE_SYSTEM, false)
         set(value) = sp.edit().putBoolean(KEY_INCLUDE_SYSTEM, value).apply()
@@ -189,6 +194,7 @@ object Prefs {
     private const val KEY_BACKUP_APK = "backup.apk"
     private const val KEY_BACKUP_DATA = "backup.data"
     private const val KEY_INCLUDE_SYSTEM = "backup.system"
+    private const val KEY_KEEP_AWAKE = "task.keepAwake"
     private const val KEY_ENCRYPT_DATA = "backup.encrypt"
     private const val KEY_ENCRYPT_PASS = "backup.encrypt.pass"
     private const val KEY_COMPRESSION = "backup.compression"

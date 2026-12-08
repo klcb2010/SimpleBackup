@@ -1,6 +1,7 @@
 package com.machiav3lli.backup
 
 import android.os.Bundle
+import android.view.WindowManager
 import android.os.Environment
 import android.os.StatFs
 import androidx.activity.ComponentActivity
@@ -236,6 +237,8 @@ fun AppRoot() {
         block: (log: (String) -> Unit, tick: (Int, Int, String) -> Unit) -> Unit,
     ) {
         if (progressTitle != null) return
+        val window = if (Prefs.keepAwake) (context as? MainActivity)?.window else null
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         progressTitle = title
         progressDone = 0
         progressTotal = 0
@@ -261,6 +264,7 @@ fun AppRoot() {
                 Logging.cleanup(Prefs.logRetentionDays)
                 Logging.list()
             }
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             progressTitle = null
             reload()
         }
