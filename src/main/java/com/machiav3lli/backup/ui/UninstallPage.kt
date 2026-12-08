@@ -86,7 +86,7 @@ fun UninstallPage(
         }
 
         Text(
-            text = "下面是本地没有备份的非系统应用，卸载会连应用数据一起删除。",
+            text = "下面是备份不完整（本地或云端缺失）的非系统应用，卸载会连应用数据一起删除。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)

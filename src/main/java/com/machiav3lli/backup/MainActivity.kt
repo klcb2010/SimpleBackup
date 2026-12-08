@@ -117,7 +117,6 @@ fun AppRoot() {
     var showBackups by remember { mutableStateOf(false) }
     var showOrphanRestore by remember { mutableStateOf(false) }
     var showOrphanDelete by remember { mutableStateOf(false) }
-    var orphanScan by remember { mutableStateOf<List<BackupEngine.Entry>>(emptyList()) }
     var showUninstall by remember { mutableStateOf(false) }
 
     var backupsRemote by remember { mutableStateOf(false) }
@@ -129,15 +128,23 @@ fun AppRoot() {
     fun isInstalled(pkg: String): Boolean =
         runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isSuccess
 
-    /** installed non-system apps without a local backup */
-    val uninstallCandidates = remember(apps, backups) {
+    /**
+     * Installed non-system apps whose backup is not complete: missing locally or
+     * (when a cloud is configured) missing in the cloud. Falls back to local only
+     * when no cloud is configured.
+     */
+    val uninstallCandidates = remember(apps, backups, cloudBackups) {
         val local = backups.map { it.pkg }.toSet()
-        apps.filter { !it.system && it.pkg !in local }
+        val cloudConfigured = Prefs.cloudType != "none" && cloudBackups.isNotEmpty()
+        val cloud = if (cloudConfigured) cloudBackups.map { it.pkg }.toSet() else local
+        apps.filter { !it.system && (it.pkg !in local || it.pkg !in cloud) }
     }
 
-    /** backups whose app is no longer installed */
-    val orphanBackups = remember(backups) {
-        backups.filter { !isInstalled(it.pkg) }
+    /** backups (local and cloud) whose app is no longer installed */
+    val orphanBackups = remember(backups, cloudBackups) {
+        (backups + cloudBackups)
+            .filter { !isInstalled(it.pkg) }
+            .distinctBy { it.dir }
     }
 
     LaunchedEffect(appsKey) {
@@ -411,27 +418,9 @@ fun AppRoot() {
             }
             if (removed.isNotEmpty()) {
                 cloudBackups = cloudBackups.filter { it.dir !in removed }
-                orphanScan = orphanScan.filter { it.dir !in removed }
             }
             log("完成：删除 $ok / ${list.size}")
             tick(list.size, list.size, "完成")
-        }
-    }
-
-    /** re-scan local + cloud for backups whose app is no longer installed, then ask first */
-    fun scanOrphanDelete() {
-        scope.launch {
-            val target = CloudFactory.current()
-            val cloud = if (target == null) emptyList() else
-                withContext(Dispatchers.IO) {
-                    CloudCatalog.load(target) { }.getOrElse { emptyList() }
-                }
-            if (target != null) cloudBackups = cloud
-            orphanScan = withContext(Dispatchers.IO) {
-                (BackupEngine.listBackups(Prefs.backupDir) + cloud)
-                    .filter { !isInstalled(it.pkg) }
-                    .distinctBy { it.dir }
-            }
         }
     }
 
@@ -455,13 +444,26 @@ fun AppRoot() {
     }
 
     LaunchedEffect(showOrphanDelete) {
-        if (showOrphanDelete) scanOrphanDelete()
+        if (!showOrphanDelete) return@LaunchedEffect
+        reload()
+        val target = CloudFactory.current() ?: return@LaunchedEffect
+        if (cloudLoading) return@LaunchedEffect
+        cloudLoading = true
+        val loaded = withContext(Dispatchers.IO) { CloudCatalog.load(target) { } }.getOrNull()
+        cloudLoading = false
+        if (loaded != null) cloudBackups = loaded
     }
 
     LaunchedEffect(showUninstall) {
         if (!showUninstall) return@LaunchedEffect
         reload()
         reloadApps()
+        val target = CloudFactory.current() ?: return@LaunchedEffect
+        if (cloudLoading) return@LaunchedEffect
+        cloudLoading = true
+        val loaded = withContext(Dispatchers.IO) { CloudCatalog.load(target) { } }.getOrNull()
+        cloudLoading = false
+        if (loaded != null) cloudBackups = loaded
     }
 
     fun backupAll() {
@@ -707,7 +709,7 @@ fun AppRoot() {
                 )
 
                 showOrphanDelete -> BackupsPage(
-                    entries = orphanScan,
+                    entries = orphanBackups,
                     remote = false,
                     deleteMode = true,
                     busy = progressTitle != null,
