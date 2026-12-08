@@ -203,7 +203,7 @@ fun SettingsPage(
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(
-                            text = "自动清理：" + if (retention == 0) "永久保留"
+                            text = "自动清理：" + if (retention == 0) "不清理"
                             else "$retention 天",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -216,7 +216,7 @@ fun SettingsPage(
                     listOf(1, 3, 7, 0).forEach { days ->
                         CountButton(
                             modifier = Modifier.weight(1f),
-                            label = if (days == 0) "永久" else "$days 天",
+                            label = if (days == 0) "不清理" else "$days 天",
                             selected = retention == days
                         ) {
                             retention = days

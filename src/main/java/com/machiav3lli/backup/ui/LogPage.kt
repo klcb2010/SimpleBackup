@@ -33,13 +33,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.machiav3lli.backup.Logging
 
-private val RETENTION_OPTIONS = listOf(1, 3, 7, 0)
-
 @Composable
 fun LogPage(
     logs: List<Logging.Entry>,
-    retentionDays: Int,
-    onRetentionChange: (Int) -> Unit,
     onOpen: (Logging.Entry) -> Unit,
     onDelete: (Logging.Entry) -> Unit,
     onClear: () -> Unit,
@@ -79,33 +75,6 @@ fun LogPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
         )
-
-        Text(
-            text = "自动清理",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            RETENTION_OPTIONS.forEach { days ->
-                val label = if (days == 0) "不清理" else "$days 天"
-                val selected = retentionDays == days
-                if (selected) {
-                    Button(onClick = { onRetentionChange(days) }) {
-                        Text(label, style = MaterialTheme.typography.labelMedium)
-                    }
-                } else {
-                    OutlinedButton(onClick = { onRetentionChange(days) }) {
-                        Text(label, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-        }
 
         LazyColumn(
             modifier = Modifier

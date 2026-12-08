@@ -208,6 +208,14 @@ fun AppRoot() {
         if (loaded != null) cloudBackups = loaded
     }
 
+    LaunchedEffect(showLogs) {
+        if (!showLogs) return@LaunchedEffect
+        logs = withContext(Dispatchers.IO) {
+            Logging.cleanup(Prefs.logRetentionDays)
+            Logging.list()
+        }
+    }
+
     LaunchedEffect(showBackups, backupsRemote) {
         if (showBackups && backupsRemote && cloudBackups.isEmpty() && !cloudLoading) {
             loadCloudBackups()
@@ -507,12 +515,6 @@ fun AppRoot() {
 
                 showLogs -> LogPage(
                     logs = logs,
-                    retentionDays = Prefs.logRetentionDays,
-                    onRetentionChange = { days ->
-                        Prefs.logRetentionDays = days
-                        Logging.cleanup(days)
-                        logs = Logging.list()
-                    },
                     onOpen = { entry -> logDetail = entry.name to Logging.read(entry.name) },
                     onDelete = { entry ->
                         Logging.delete(entry.name)
