@@ -252,6 +252,7 @@ object BackupEngine {
             Shell.delete(dir)
             return Result.failure(Exception("备份失败：APK 与数据都没有成功"))
         }
+        trimLocal(root, app.pkg)
         return Result.success(
             Entry(
                 pkg = app.pkg,
@@ -442,6 +443,16 @@ object BackupEngine {
     }
 
     fun delete(entry: Entry): Boolean = Shell.delete(entry.dir)
+
+    /** Keeps only the newest [Prefs.maxBackupsPerApp] backups of one package. */
+    fun trimLocal(root: String, pkg: String) {
+        val keep = Prefs.maxBackupsPerApp
+        if (keep <= 0) return
+        val pkgDir = "$root/$pkg"
+        val pattern = Regex("\\d{4}-\\d{2}-\\d{2}-\\d{2}-\\d{2}-\\d{2}")
+        val stamps = Shell.list(pkgDir).filter { pattern.matches(it) }.sortedDescending()
+        stamps.drop(keep).forEach { Shell.delete("$pkgDir/$it") }
+    }
 
     /* ----------------------------------------------------------------- ssid */
 

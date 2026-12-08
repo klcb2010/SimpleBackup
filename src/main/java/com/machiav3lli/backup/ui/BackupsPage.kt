@@ -16,12 +16,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,25 +33,34 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.machiav3lli.backup.BackupEngine
 
 @Composable
 fun BackupsPage(
-    backups: List<BackupEngine.Entry>,
+    entries: List<BackupEngine.Entry>,
+    remote: Boolean,
+    deleteMode: Boolean,
     busy: Boolean,
     onBack: () -> Unit,
     onRestore: (BackupEngine.Entry) -> Unit,
-    onDelete: (BackupEngine.Entry) -> Unit,
+    onDeleteOne: (BackupEngine.Entry) -> Unit,
+    onDeleteSelected: (List<BackupEngine.Entry>) -> Unit,
 ) {
     var detail by remember { mutableStateOf<BackupEngine.Entry?>(null) }
+    // only unchecked items are stored, so everything is selected by default
+    val unchecked = remember { mutableStateMapOf<String, Boolean>() }
+    val selected = entries.filter { unchecked[it.dir] != true }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -61,15 +73,28 @@ fun BackupsPage(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "备份",
+                    text = if (deleteMode)
+                        (if (remote) "删除云端备份" else "删除本地备份")
+                    else (if (remote) "云端备份" else "本地备份"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "共 ${backups.size} 份",
+                    text = if (deleteMode) "已选 ${selected.size} / ${entries.size}"
+                    else "共 ${entries.size} 份",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            if (deleteMode && entries.isNotEmpty()) {
+                TextButton(onClick = {
+                    val allSelected = selected.size == entries.size
+                    if (allSelected) {
+                        entries.forEach { unchecked[it.dir] = true }
+                    } else {
+                        unchecked.clear()
+                    }
+                }) { Text(if (selected.size == entries.size) "反选" else "全选") }
             }
         }
 
@@ -80,20 +105,35 @@ fun BackupsPage(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (backups.isEmpty()) {
+            if (entries.isEmpty()) {
                 item {
                     Text(
-                        text = "还没有备份。回主页点「选择备份」或「全部备份」。",
+                        text = if (remote) "云端还没有有效的备份。"
+                        else "还没有本地备份。回主页点「选择备份」。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-            items(backups, key = { it.dir }) { entry ->
+            items(entries, key = { it.dir }) { entry ->
+                val isChecked = unchecked[entry.dir] != true
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { detail = entry },
+                        .then(
+                            if (deleteMode) {
+                                Modifier.toggleable(
+                                    value = isChecked,
+                                    role = Role.Checkbox,
+                                    onValueChange = {
+                                        if (it) unchecked.remove(entry.dir)
+                                        else unchecked[entry.dir] = true
+                                    }
+                                )
+                            } else {
+                                Modifier.clickable { detail = entry }
+                            }
+                        ),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surface
                     ),
@@ -101,6 +141,10 @@ fun BackupsPage(
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (deleteMode) {
+                                Checkbox(checked = isChecked, onCheckedChange = null)
+                                Spacer(Modifier.width(4.dp))
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(34.dp)
@@ -144,17 +188,31 @@ fun BackupsPage(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { onRestore(entry) }, enabled = !busy) {
-                                Text("还原")
-                            }
-                            TextButton(onClick = { onDelete(entry) }, enabled = !busy) {
-                                Text("删除", color = MaterialTheme.colorScheme.error)
+                        if (!deleteMode) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { onRestore(entry) }, enabled = !busy) {
+                                    Text("还原")
+                                }
+                                TextButton(onClick = { onDeleteOne(entry) }, enabled = !busy) {
+                                    Text("删除", color = MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
                     }
                 }
+            }
+        }
+
+        if (deleteMode && entries.isNotEmpty()) {
+            Button(
+                onClick = { onDeleteSelected(selected) },
+                enabled = !busy && selected.isNotEmpty(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                Text("删除选中（${selected.size}）")
             }
         }
     }
@@ -172,7 +230,7 @@ fun BackupsPage(
             dismissButton = {
                 TextButton(onClick = {
                     detail = null
-                    onDelete(current)
+                    onDeleteOne(current)
                 }) { Text("删除", color = MaterialTheme.colorScheme.error) }
             },
             title = { Text(current.label) },

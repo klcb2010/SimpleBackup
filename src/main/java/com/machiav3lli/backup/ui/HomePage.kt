@@ -83,9 +83,11 @@ fun HomePage(
     rootOk: Boolean?,
     storage: Pair<Long, Long>,
     busy: Boolean,
-    onBackupAll: () -> Unit,
     onOpenApps: (Boolean) -> Unit,
-    onOpenBackups: () -> Unit,
+    onOpenLocal: () -> Unit,
+    onOpenCloud: () -> Unit,
+    onDeleteLocal: () -> Unit,
+    onDeleteCloud: () -> Unit,
 ) {
     val (available, total) = storage
     LazyColumn(
@@ -194,16 +196,28 @@ fun HomePage(
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
-                        onClick = onOpenBackups,
+                        onClick = onOpenLocal,
                         modifier = Modifier.weight(1f)
-                    ) { Text("查看备份") }
+                    ) { Text("查看本地备份") }
                     OutlinedButton(
-                        onClick = onBackupAll,
+                        onClick = onOpenCloud,
                         enabled = !busy,
                         modifier = Modifier.weight(1f)
-                    ) { Text("全部备份") }
+                    ) { Text("查看云端备份") }
                 }
-
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = onDeleteLocal,
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("删除本地备份") }
+                    OutlinedButton(
+                        onClick = onDeleteCloud,
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("删除云端备份") }
+                }
             }
         }
 

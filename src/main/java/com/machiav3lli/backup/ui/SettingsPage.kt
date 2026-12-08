@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -43,6 +44,7 @@ fun SettingsPage(
     var apk by remember { mutableStateOf(Prefs.backupApk) }
     var data by remember { mutableStateOf(Prefs.backupData) }
     var system by remember { mutableStateOf(Prefs.includeSystem) }
+    var maxBackups by remember { mutableStateOf(Prefs.maxBackupsPerApp) }
 
     LaunchedEffect(backupDir) {
         dir = backupDir
@@ -140,6 +142,42 @@ fun SettingsPage(
         }
 
         item {
+            SectionCard(title = "备份数量") {
+                Text(
+                    text = "每个应用保留的备份份数，超出的自动删除最旧的那份",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (1..5).forEach { count ->
+                        CountButton(
+                            modifier = Modifier.weight(1f),
+                            label = "$count",
+                            selected = maxBackups == count
+                        ) {
+                            maxBackups = count
+                            Prefs.maxBackupsPerApp = count
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (6..10).forEach { count ->
+                        CountButton(
+                            modifier = Modifier.weight(1f),
+                            label = "$count",
+                            selected = maxBackups == count
+                        ) {
+                            maxBackups = count
+                            Prefs.maxBackupsPerApp = count
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
             SectionCard(title = "云端") {
                 Text(
                     text = Prefs.cloudSummary(),
@@ -220,5 +258,30 @@ private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
             modifier = Modifier.weight(1f)
         )
         Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun CountButton(
+    modifier: Modifier = Modifier,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+    if (selected) {
+        Button(
+            onClick = onClick,
+            modifier = modifier.height(40.dp),
+            shape = shape,
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+        ) { Text(label, style = MaterialTheme.typography.labelMedium) }
+    } else {
+        OutlinedButton(
+            onClick = onClick,
+            modifier = modifier.height(40.dp),
+            shape = shape,
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+        ) { Text(label, style = MaterialTheme.typography.labelMedium) }
     }
 }

@@ -33,6 +33,11 @@ object Prefs {
         get() = sp.getString(KEY_BACKUP_DIR, "") ?: ""
         set(value) = sp.edit().putString(KEY_BACKUP_DIR, value.trim()).apply()
 
+    /** how many backups to keep per package (1..10) */
+    var maxBackupsPerApp: Int
+        get() = sp.getInt(KEY_MAX_BACKUPS, 1)
+        set(value) = sp.edit().putInt(KEY_MAX_BACKUPS, value).apply()
+
     /** device | cloud | both */
     var backupTarget: String
         get() = sp.getString(KEY_BACKUP_TARGET, "device") ?: "device"
@@ -180,6 +185,7 @@ object Prefs {
 
     private const val KEY_BACKUP_DIR = "backup.dir"
     private const val KEY_BACKUP_TARGET = "backup.target"
+    private const val KEY_MAX_BACKUPS = "backup.maxcount"
     private const val KEY_BACKUP_APK = "backup.apk"
     private const val KEY_BACKUP_DATA = "backup.data"
     private const val KEY_INCLUDE_SYSTEM = "backup.system"

@@ -9,6 +9,7 @@ import okhttp3.Credentials
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
@@ -24,6 +25,9 @@ interface CloudTarget {
     fun test(): String
 
     fun upload(remoteRelative: String, data: ByteArray)
+
+    /** Streams a local file up (no whole-file buffer, safe for huge apks). */
+    fun uploadFile(remoteRelative: String, file: File)
 
     fun ensureDir(remoteRelative: String)
 
@@ -88,6 +92,22 @@ class WebDavTarget(
                 404 -> throw Exception("路径不存在（404），请检查地址")
                 405 -> throw Exception("服务器不接受 WebDAV（405）")
                 else -> throw Exception("HTTP ${it.code} ${it.message}")
+            }
+        }
+    }
+
+    override fun uploadFile(remoteRelative: String, file: File) {
+        val parent = remoteRelative.trim('/').substringBeforeLast('/', "")
+        if (parent.isNotEmpty()) ensureDir(parent)
+        val request = newRequest(
+            "PUT", remoteRelative,
+            file.asRequestBody("application/octet-stream".toMediaType())
+        )
+        val response = runCatching { client.newCall(request).execute() }
+            .getOrElse { throw Exception("上传失败：${it.message}") }
+        response.use {
+            if (it.code !in listOf(200, 201, 204)) {
+                throw Exception("上传 $remoteRelative 失败：HTTP ${it.code}")
             }
         }
     }
@@ -234,6 +254,15 @@ class SmbTarget(
         if (!target.exists()) throw Exception("无法创建云端目录：${url(remoteRelative)}")
     }
 
+    override fun uploadFile(remoteRelative: String, file: File) {
+        val parent = remoteRelative.trim('/').substringBeforeLast('/', "")
+        if (parent.isNotEmpty()) ensureDir(parent)
+        val smb = SmbFile(url(remoteRelative), context)
+        file.inputStream().use { input ->
+            smb.outputStream.use { output -> input.copyTo(output, 256 * 1024) }
+        }
+    }
+
     override fun list(remoteRelative: String): List<CloudNode> {
         val smbDir = runCatching { dir(remoteRelative) }.getOrNull() ?: return emptyList()
         return runCatching {
@@ -290,7 +319,12 @@ object CloudSync {
      * Files are read through the root shell so even directories the app cannot
      * open directly (e.g. /sdcard/backups) are supported.
      */
-    fun sync(root: String, target: CloudTarget, log: (String) -> Unit): Result<Summary> {
+    fun sync(
+        root: String,
+        target: CloudTarget,
+        cacheDir: File,
+        log: (String) -> Unit,
+    ): Result<Summary> {
         if (root.isEmpty()) return Result.failure(Exception("备份目录未设置"))
         Prefs.backupDirError(root)?.let { return Result.failure(Exception(it)) }
         log("扫描本地备份")
@@ -302,7 +336,7 @@ object CloudSync {
         var files = 0
         var bytes = 0L
         for (entry in entries) {
-            val ok = uploadEntry(entry, target, log) {
+            val ok = uploadEntry(entry, target, cacheDir, log) {
                 files++
                 bytes += it
             }
@@ -316,6 +350,7 @@ object CloudSync {
     fun uploadEntry(
         entry: BackupEngine.Entry,
         target: CloudTarget,
+        cacheDir: File,
         log: (String) -> Unit,
         onFile: (Long) -> Unit = {},
     ): Boolean {
@@ -336,16 +371,47 @@ object CloudSync {
             // its payload is there, and load() checks exactly that
             items.add("info.json" to "info.json")
             for ((local, remote) in items) {
-                val data = Shell.readBytes("${entry.dir}/$local")
-                    ?: throw Exception("读不到 $local")
-                target.upload("$remoteDir/$remote", data)
-                log("↑ ${entry.pkg}/${entry.stamp}/$remote (${data.size / 1024} KB)")
-                onFile(data.size.toLong())
+                val source = "${entry.dir}/$local"
+                val staged = File(cacheDir, "upload/${entry.pkg}/${entry.stamp}/$local")
+                staged.parentFile?.mkdirs()
+                val ready = runCatching {
+                    val direct = File(source)
+                    if (direct.exists() && direct.canRead()) {
+                        direct.copyTo(staged, true)
+                        true
+                    } else {
+                        Shell.run(
+                            "cp -f '$source' '${staged.absolutePath}' && " +
+                                    "chmod 644 '${staged.absolutePath}'"
+                        ).ok && staged.length() > 0
+                    }
+                }.getOrDefault(false)
+                if (!ready) throw Exception("读不到 $local")
+                target.uploadFile("$remoteDir/$remote", staged)
+                val size = staged.length()
+                staged.delete()
+                log("↑ ${entry.pkg}/${entry.stamp}/$remote (${size / 1024} KB)")
+                onFile(size)
             }
+            trimCloud(target, entry.pkg, log)
             true
         } catch (t: Throwable) {
             log("上传失败（${entry.pkg}/${entry.stamp}）：${t.message}")
             false
+        }
+    }
+
+    /** Keeps only the newest [Prefs.maxBackupsPerApp] backups of one package. */
+    fun trimCloud(target: CloudTarget, pkg: String, log: (String) -> Unit) {
+        val keep = Prefs.maxBackupsPerApp
+        if (keep <= 0) return
+        val folder = Prefs.cloudFolder.trim('/').ifEmpty { "CloudBackup" }
+        val stamps = runCatching {
+            target.list("$folder/$pkg").filter { it.isDir }.map { it.name }
+        }.getOrDefault(emptyList()).sortedDescending()
+        stamps.drop(keep).forEach { old ->
+            log("云端保留 ${keep} 份，删除旧备份 $pkg/$old")
+            runCatching { target.delete("$folder/$pkg/$old") }
         }
     }
 

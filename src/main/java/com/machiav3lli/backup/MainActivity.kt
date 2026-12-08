@@ -105,6 +105,8 @@ fun AppRoot() {
     var showLogs by remember { mutableStateOf(false) }
     var showBackupSettings by remember { mutableStateOf(false) }
     var showBackups by remember { mutableStateOf(false) }
+    var backupsRemote by remember { mutableStateOf(false) }
+    var backupsDeleteMode by remember { mutableStateOf(false) }
     var logs by remember { mutableStateOf<List<Logging.Entry>>(emptyList()) }
     var logDetail by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -186,6 +188,12 @@ fun AppRoot() {
                 else "云端有 ${list.size} 份备份"
             }
             result.onFailure { toast = it.message ?: "读取云端备份失败" }
+        }
+    }
+
+    LaunchedEffect(showBackups, backupsRemote) {
+        if (showBackups && backupsRemote && cloudBackups.isEmpty() && !cloudLoading) {
+            loadCloudBackups()
         }
     }
 
@@ -356,145 +364,75 @@ fun AppRoot() {
                 showBackupSettings -> BackupSettingsPage(onBack = { showBackupSettings = false })
 
                 showBackups -> BackupsPage(
-                    backups = backups,
+                    entries = if (backupsRemote) cloudBackups else backups,
+                    remote = backupsRemote,
+                    deleteMode = backupsDeleteMode,
                     busy = progress != null,
                     onBack = { showBackups = false },
                     onRestore = { entry ->
                         runTask("还原 ${entry.label}") { log ->
+                            val target = CloudFactory.current()
+                            var item = entry
+                            if (entry.remote) {
+                                if (target == null) {
+                                    log("失败：云端未配置")
+                                    return@runTask
+                                }
+                                val fetched = CloudRestore.fetch(
+                                    entry, File(context.cacheDir, "cloud_restore"), target, log
+                                )
+                                if (fetched == null) {
+                                    log("失败：云端文件下载失败")
+                                    return@runTask
+                                }
+                                item = fetched
+                            }
                             val result = BackupEngine.restore(
-                                entry, Prefs.backupApk, Prefs.backupData, log
+                                item, Prefs.backupApk, Prefs.backupData, log
                             )
                             result.exceptionOrNull()?.let { log("失败：" + (it.message ?: "")) }
                         }
                     },
-                    onDelete = { entry ->
+                    onDeleteOne = { entry ->
                         runTask("删除备份 ${entry.label}") { log ->
-                            if (BackupEngine.delete(entry)) log("已删除 ${entry.dir}")
-                            else log("删除失败：${entry.dir}")
-                        }
-                    }
-                )
-
-                showLogs -> LogPage(
-                    logs = logs,
-                    retentionDays = Prefs.logRetentionDays,
-                    onRetentionChange = { days ->
-                        Prefs.logRetentionDays = days
-                        Logging.cleanup(days)
-                        logs = Logging.list()
-                        toast = if (days == 0) "日志不自动清理" else "日志保留 $days 天"
-                    },
-                    onOpen = { entry -> logDetail = entry.name to Logging.read(entry.name) },
-                    onDelete = { entry ->
-                        Logging.delete(entry.name)
-                        logs = Logging.list()
-                        toast = "已删除该条日志"
-                    },
-                    onClear = {
-                        Logging.clear()
-                        logs = Logging.list()
-                        toast = "日志已清空"
-                    },
-                    onBack = { showLogs = false }
-                )
-
-                mode != null -> AppsPage(
-                    apps = apps,
-                    restore = mode == 1,
-                    backups = backups,
-                    cloudBackups = cloudBackups,
-                    cloudLoading = cloudLoading,
-                    restoreSource = restoreSource,
-                    onRestoreSource = { source ->
-                        restoreSource = source
-                        if (source == SOURCE_CLOUD) loadCloudBackups()
-                    },
-                    busy = progress != null,
-                    onBack = { appsMode = null },
-                    onBackup = { selected, apk, data, toDevice, toCloud ->
-                        val where = when {
-                            toDevice && toCloud -> "both"
-                            toDevice            -> "device"
-                            toCloud             -> "cloud"
-                            else                -> "device"
-                        }
-                        val whereLabel = when (where) {
-                            "cloud" -> "云端"
-                            "both"  -> "设备 + 云端"
-                            else    -> "设备"
-                        }
-                        runTask(
-                            "备份 ${selected.size} 个应用（${contentLabel(apk, data)} → $whereLabel）"
-                        ) { log ->
-                            val dirError = Prefs.backupDirError(Prefs.backupDir)
-                            if (dirError != null) {
-                                log("错误：$dirError")
-                                log("请到 设置 → 备份目录 改成子目录，例如 /storage/emulated/0/backups")
-                                return@runTask
-                            }
-                            val cloud = if (where == "device") null else CloudFactory.current()
-                            if (where != "device" && cloud == null) {
-                                log("云端未配置，本次只备份到设备")
-                            }
-                            var ok = 0
-                            for ((index, app) in selected.withIndex()) {
-                                log("[${index + 1}/${selected.size}] ${app.label}")
-                                val result = BackupEngine.backup(
-                                    context, Prefs.backupDir, app, apk, data, log
-                                )
-                                val entry = result.getOrNull()
-                                if (entry == null) {
-                                    log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
-                                    continue
+                            if (entry.remote) {
+                                val target = CloudFactory.current()
+                                if (target == null) {
+                                    log("失败：云端未配置")
+                                } else if (target.delete(entry.dir)) {
+                                    log("已删除云端 ${entry.dir}")
+                                    cloudBackups = cloudBackups.filter { it.dir != entry.dir }
+                                } else {
+                                    log("删除失败：${entry.dir}")
                                 }
-                                ok++
-                                if (cloud != null && where != "device") {
-                                    val uploaded = CloudSync.uploadEntry(entry, cloud, log)
-                                    if (!uploaded) {
-                                        log("  已备份到设备，但上传云端失败")
-                                    } else if (where == "cloud") {
-                                        if (BackupEngine.delete(entry)) log("  已删除本地副本")
-                                    }
-                                }
+                            } else {
+                                if (BackupEngine.delete(entry)) log("已删除 ${entry.dir}")
+                                else log("删除失败：${entry.dir}")
                             }
-                            if (cloud != null && where != "device") {
-                                CloudSync.publishIndex(Prefs.backupDir, cloud)
-                            }
-                            log("完成：成功 $ok / ${selected.size}")
                         }
                     },
-                    onRestore = { entries, apk, data ->
-                        runTask("还原 ${entries.size} 个应用（${contentLabel(apk, data)}）") { log ->
+                    onDeleteSelected = { list ->
+                        runTask("删除 ${list.size} 份备份") { log ->
                             val target = CloudFactory.current()
                             var ok = 0
-                            for ((index, original) in entries.withIndex()) {
-                                log(
-                                    "[${index + 1}/${entries.size}] ${original.label}" +
-                                            if (original.remote) "（云端）" else ""
-                                )
-                                var entry = original
-                                if (original.remote) {
-                                    if (target == null) {
-                                        log("  失败：云端未配置")
-                                        continue
-                                    }
-                                    val fetched = CloudRestore.fetch(
-                                        original,
-                                        File(context.cacheDir, "cloud_restore"),
-                                        target,
-                                        log
-                                    )
-                                    if (fetched == null) {
-                                        log("  失败：云端文件下载失败")
-                                        continue
-                                    }
-                                    entry = fetched
+                            val removed = ArrayList<String>()
+                            for (item in list) {
+                                val done = if (item.remote) {
+                                    if (target == null) false else target.delete(item.dir)
+                                } else {
+                                    BackupEngine.delete(item)
                                 }
-                                val result = BackupEngine.restore(entry, apk, data, log)
-                                if (result.isSuccess) ok++
-                                else log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
+                                if (done) {
+                                    ok++
+                                    removed.add(item.dir)
+                                } else {
+                                    log("删除失败：${item.pkg}/${item.stamp}")
+                                }
                             }
-                            log("完成：成功 $ok / ${entries.size}")
+                            if (backupsRemote) {
+                                cloudBackups = cloudBackups.filter { it.dir !in removed }
+                            }
+                            log("完成：删除 $ok / ${list.size}")
                         }
                     }
                 )
@@ -505,12 +443,30 @@ fun AppRoot() {
                     rootOk = rootOk,
                     storage = storage,
                     busy = progress != null,
-                    onBackupAll = { backupAll() },
                     onOpenApps = { restore ->
                         if (restore) restoreSource = SOURCE_LOCAL
                         appsMode = if (restore) 1 else 0
                     },
-                    onOpenBackups = { showBackups = true }
+                    onOpenLocal = {
+                        backupsRemote = false
+                        backupsDeleteMode = false
+                        showBackups = true
+                    },
+                    onOpenCloud = {
+                        backupsRemote = true
+                        backupsDeleteMode = false
+                        showBackups = true
+                    },
+                    onDeleteLocal = {
+                        backupsRemote = false
+                        backupsDeleteMode = true
+                        showBackups = true
+                    },
+                    onDeleteCloud = {
+                        backupsRemote = true
+                        backupsDeleteMode = true
+                        showBackups = true
+                    }
                 )
 
                 tab == 1 -> CloudPage(
@@ -533,7 +489,9 @@ fun AppRoot() {
                             toast = "请先填写并保存云端配置"
                         } else {
                             runTask("同步到云端") { log ->
-                                val result = CloudSync.sync(Prefs.backupDir, target, log)
+                                val result = CloudSync.sync(
+                                    Prefs.backupDir, target, File(context.cacheDir, "cloud_sync"), log
+                                )
                                 result.exceptionOrNull()?.let { log("失败：" + (it.message ?: "")) }
                                 result.getOrNull()?.let {
                                     log("完成：${it.files} 个文件，${it.bytes / 1024 / 1024} MB")
