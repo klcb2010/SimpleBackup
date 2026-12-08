@@ -114,6 +114,7 @@ fun AppRoot() {
     var showBackups by remember { mutableStateOf(false) }
     var backupsRemote by remember { mutableStateOf(false) }
     var backupsDeleteMode by remember { mutableStateOf(false) }
+    var askDeleteTarget by remember { mutableStateOf<Boolean?>(null) }
     var logs by remember { mutableStateOf<List<Logging.Entry>>(emptyList()) }
     var logDetail by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -323,6 +324,31 @@ fun AppRoot() {
                         )
                     }
                 }
+            }
+        )
+    }
+
+    val askDel = askDeleteTarget
+    if (askDel != null) {
+        AlertDialog(
+            onDismissRequest = { askDeleteTarget = null },
+            title = { Text("清理备份") },
+            text = {
+                Text(
+                    if (askDel) "将打开云端备份列表，勾选后才会删除。确定继续？"
+                    else "将打开本地备份列表，勾选后才会删除。确定继续？"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askDeleteTarget = null
+                    backupsRemote = askDel
+                    backupsDeleteMode = true
+                    showBackups = true
+                }) { Text("继续") }
+            },
+            dismissButton = {
+                TextButton(onClick = { askDeleteTarget = null }) { Text("取消") }
             }
         )
     }
@@ -623,11 +649,7 @@ fun AppRoot() {
                         backupsDeleteMode = false
                         showBackups = true
                     },
-                    onDeleteBackups = { remote ->
-                        backupsRemote = remote
-                        backupsDeleteMode = true
-                        showBackups = true
-                    }
+                    onDeleteBackups = { remote -> askDeleteTarget = remote }
                 )
 
                 tab == 1 -> CloudPage(
@@ -687,18 +709,6 @@ fun AppRoot() {
                         Prefs.logRetentionDays = days
                         Logging.cleanup(days)
                         logs = Logging.list()
-                    },
-                    onClearAll = {
-                        runTask("删除全部备份") { log, tick ->
-                            val root = Prefs.backupDir
-                            log("删除 $root 下的所有备份")
-                            if (Shell.delete(root)) {
-                                Shell.mkdirs(root)
-                                log("已删除")
-                            } else {
-                                log("删除失败")
-                            }
-                        }
                     },
                     onRefresh = { reloadApps(); reload() }
                 )

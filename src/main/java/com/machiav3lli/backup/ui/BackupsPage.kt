@@ -57,6 +57,8 @@ fun BackupsPage(
     onDeleteSelected: (List<BackupEngine.Entry>) -> Unit,
 ) {
     var detail by remember { mutableStateOf<BackupEngine.Entry?>(null) }
+    var askDelete by remember { mutableStateOf<List<BackupEngine.Entry>>(emptyList()) }
+    var askSingle by remember { mutableStateOf(false) }
     // only unchecked items are stored, so everything is selected by default
     val unchecked = remember { mutableStateMapOf<String, Boolean>() }
     val selected = entries.filter { unchecked[it.dir] != true }
@@ -194,7 +196,10 @@ fun BackupsPage(
                                 TextButton(onClick = { onRestore(entry) }, enabled = !busy) {
                                     Text("还原")
                                 }
-                                TextButton(onClick = { onDeleteOne(entry) }, enabled = !busy) {
+                                TextButton(onClick = {
+                                    askSingle = true
+                                    askDelete = listOf(entry)
+                                }, enabled = !busy) {
                                     Text("删除", color = MaterialTheme.colorScheme.error)
                                 }
                             }
@@ -206,7 +211,10 @@ fun BackupsPage(
 
         if (deleteMode && entries.isNotEmpty()) {
             Button(
-                onClick = { onDeleteSelected(selected) },
+                onClick = {
+                    askSingle = false
+                    askDelete = selected.toList()
+                },
                 enabled = !busy && selected.isNotEmpty(),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -230,7 +238,8 @@ fun BackupsPage(
             dismissButton = {
                 TextButton(onClick = {
                     detail = null
-                    onDeleteOne(current)
+                    askSingle = true
+                    askDelete = listOf(current)
                 }) { Text("删除", color = MaterialTheme.colorScheme.error) }
             },
             title = { Text(current.label) },
@@ -249,6 +258,31 @@ fun BackupsPage(
                     Text("签名：" + current.signature, style = MaterialTheme.typography.bodySmall)
                     Text("位置：" + current.dir, style = MaterialTheme.typography.bodySmall)
                 }
+            }
+        )
+    }
+
+    if (askDelete.isNotEmpty()) {
+        val targets = askDelete
+        val single = askSingle
+        AlertDialog(
+            onDismissRequest = { askDelete = emptyList() },
+            confirmButton = {
+                TextButton(onClick = {
+                    askDelete = emptyList()
+                    if (single) onDeleteOne(targets[0]) else onDeleteSelected(targets)
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { askDelete = emptyList() }) { Text("取消") }
+            },
+            title = { Text("确认删除") },
+            text = {
+                Text(
+                    if (targets.size == 1)
+                        "确定删除「${targets[0].label}」的这份备份？删除后无法恢复。"
+                    else "确定删除选中的 ${targets.size} 份备份？删除后无法恢复。"
+                )
             }
         )
     }

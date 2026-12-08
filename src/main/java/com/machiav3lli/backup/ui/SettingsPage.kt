@@ -38,7 +38,6 @@ fun SettingsPage(
     onRetentionChange: (Int) -> Unit,
     onSaveDir: (String) -> Unit,
     onUseDefaultDir: () -> Unit,
-    onClearAll: () -> Unit,
     onRefresh: () -> Unit,
 ) {
     var dir by remember { mutableStateOf(backupDir) }
@@ -224,19 +223,6 @@ fun SettingsPage(
                         }
                     }
                 }
-            }
-        }
-
-        item {
-            SectionCard(title = "维护") {
-                TextButton(onClick = onClearAll) {
-                    Text("删除全部备份", color = MaterialTheme.colorScheme.error)
-                }
-                Text(
-                    text = "会清空上面那个备份目录里的所有内容。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
 
