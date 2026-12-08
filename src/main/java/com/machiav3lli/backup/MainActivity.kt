@@ -310,7 +310,7 @@ fun AppRoot() {
     fun runTask(
         title: String,
         refreshApps: Boolean = false,
-        block: (log: (String) -> Unit, tick: (Int, Int, String) -> Unit) -> Unit,
+        block: suspend (log: (String) -> Unit, tick: (Int, Int, String) -> Unit) -> Unit,
     ) {
         if (progressTitle != null) return
         val window = if (Prefs.keepAwake) (context as? MainActivity)?.window else null
