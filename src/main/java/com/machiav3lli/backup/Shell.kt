@@ -18,6 +18,9 @@ object Shell {
     var lastRootCheck: Boolean? = null
         private set
 
+    @Volatile
+    private var rootCached: Boolean? = null
+
     fun run(command: String, timeoutSeconds: Long = 600): Result = try {
         val process = ProcessBuilder("su", "-c", command)
             .redirectErrorStream(true)
@@ -34,8 +37,10 @@ object Shell {
         Result(-1, t.message ?: t.toString())
     }
 
-    fun rootAvailable(): Boolean {
+    fun rootAvailable(force: Boolean = false): Boolean {
+        if (!force) rootCached?.let { return it }
         val ok = run("id -u", 20).output.trim().split("\n").lastOrNull()?.trim() == "0"
+        rootCached = ok
         lastRootCheck = ok
         return ok
     }

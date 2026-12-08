@@ -65,17 +65,34 @@ object BackupEngine {
 
     fun listBackups(root: String): List<Entry> {
         if (root.isEmpty()) return emptyList()
+        // one single su call for the whole tree: spawning a shell per directory
+        // made the first screen take seconds on devices with many backups
+        val script = "cd '" + root + "' 2>/dev/null || exit 0; " +
+                "for f in */*/info.json; do [ -f \"\$f\" ] || continue; " +
+                "echo \"@@@\$f\"; cat \"\$f\"; echo; done"
+        val out = Shell.run(script, 120).output
+        if (out.isBlank()) return emptyList()
+
         val result = ArrayList<Entry>()
-        for (pkg in Shell.list(root)) {
-            if (pkg.startsWith(".") || pkg == "lost+found") continue
-            val pkgDir = "$root/$pkg"
-            for (stamp in Shell.list(pkgDir)) {
-                if (stamp.startsWith(".") || stamp == APK_DIR) continue
-                val dir = "$pkgDir/$stamp"
-                val raw = Shell.readText("$dir/$INFO") ?: continue
-                parse(raw, dir)?.let { result.add(it) }
+        var currentDir: String? = null
+        val buffer = StringBuilder()
+
+        fun flush() {
+            val dir = currentDir ?: return
+            val raw = buffer.toString()
+            if (raw.isNotBlank()) parse(raw, dir)?.let { result.add(it) }
+            buffer.setLength(0)
+        }
+
+        for (line in out.lines()) {
+            if (line.startsWith("@@@")) {
+                flush()
+                currentDir = root + "/" + line.removePrefix("@@@").removeSuffix("/$INFO")
+            } else if (currentDir != null) {
+                buffer.append(line).append('\n')
             }
         }
+        flush()
         return result.sortedByDescending { it.time }
     }
 

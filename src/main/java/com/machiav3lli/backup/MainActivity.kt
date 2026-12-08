@@ -50,6 +50,8 @@ import com.machiav3lli.backup.ui.SOURCE_CLOUD
 import com.machiav3lli.backup.ui.SOURCE_LOCAL
 import com.machiav3lli.backup.ui.SettingsPage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -95,7 +97,8 @@ fun AppRoot() {
     var storage by remember { mutableStateOf(0L to 0L) }
     var progress by remember { mutableStateOf<String?>(null) }
     var toast by remember { mutableStateOf<String?>(null) }
-    var refreshKey by remember { mutableStateOf(0) }
+    var appsKey by remember { mutableStateOf(0) }
+    var backupsKey by remember { mutableStateOf(0) }
     var restoreSource by remember { mutableStateOf(SOURCE_LOCAL) }
     var cloudBackups by remember { mutableStateOf<List<BackupEngine.Entry>>(emptyList()) }
     var cloudLoading by remember { mutableStateOf(false) }
@@ -105,26 +108,35 @@ fun AppRoot() {
     var logs by remember { mutableStateOf<List<Logging.Entry>>(emptyList()) }
     var logDetail by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    LaunchedEffect(refreshKey) {
+    LaunchedEffect(appsKey) {
+        apps = withContext(Dispatchers.IO) { Apps.load(context, Prefs.includeSystem) }
+    }
+
+    LaunchedEffect(backupsKey) {
         val loaded = withContext(Dispatchers.IO) {
-            HomeSnapshot(
-                apps = Apps.load(context, Prefs.includeSystem),
-                backups = BackupEngine.listBackups(Prefs.backupDir),
-                root = Shell.rootAvailable(),
-                storage = runCatching {
-                    val stat = StatFs(Environment.getExternalStorageDirectory().absolutePath)
-                    stat.availableBytes to stat.totalBytes
-                }.getOrDefault(0L to 0L),
-            )
+            coroutineScope {
+                val backupsD = async { BackupEngine.listBackups(Prefs.backupDir) }
+                val rootD = async { Shell.rootAvailable() }
+                val storageD = async {
+                    runCatching {
+                        val stat = StatFs(Environment.getExternalStorageDirectory().absolutePath)
+                        stat.availableBytes to stat.totalBytes
+                    }.getOrDefault(0L to 0L)
+                }
+                HomeSnapshot(backups = backupsD.await(), root = rootD.await(), storage = storageD.await())
+            }
         }
-        apps = loaded.apps
         backups = loaded.backups
         rootOk = loaded.root
         storage = loaded.storage
     }
 
     fun reload() {
-        refreshKey++
+        backupsKey++
+    }
+
+    fun reloadApps() {
+        appsKey++
     }
 
     val dirPicker = rememberLauncherForActivityResult(
@@ -517,7 +529,7 @@ fun AppRoot() {
                             }
                         }
                     },
-                    onRefresh = { reload() }
+                    onRefresh = { reloadApps(); reload() }
                 )
             }
         }
@@ -542,7 +554,6 @@ private fun treeUriToPath(context: android.content.Context, uri: Uri): String? {
 }
 
 private data class HomeSnapshot(
-    val apps: List<AppEntry>,
     val backups: List<BackupEngine.Entry>,
     val root: Boolean,
     val storage: Pair<Long, Long>,
