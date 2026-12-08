@@ -111,7 +111,7 @@ object BackupEngine {
             sizeBytes = json.optLong("size"),
             dataFile = json.optString("dataFile", DATA_FILE),
             hasSsaid = json.optBoolean("ssaid"),
-        ).takeIf { it.pkg.isNotEmpty() }
+        ).takeIf { it.pkg.isNotEmpty() && (it.hasApk || it.hasData) }
     } catch (t: Throwable) {
         null
     }
@@ -293,6 +293,16 @@ object BackupEngine {
         if (!doApk && !doData) return Result.failure(Exception("没有选择还原内容"))
         if (!Shell.rootAvailable()) return Result.failure(Exception("未获取到 root 权限"))
 
+        // drop empty / broken backup dirs instead of failing on them silently
+        val localApks = Shell.list("${entry.dir}/$APK_DIR").filter { it.endsWith(".apk") }
+        val localData = Shell.exists("${entry.dir}/${entry.dataFile}") &&
+                Shell.sizeKb("${entry.dir}/${entry.dataFile}") > 0
+        if (localApks.isEmpty() && !localData) {
+            log("这份备份没有任何可用文件，已删除该目录")
+            Shell.delete(entry.dir)
+            return Result.failure(Exception("无效备份（目录为空），已删除"))
+        }
+
         if (doApk && entry.hasApk) {
             log("安装 APK")
             val apks = Shell.list("${entry.dir}/$APK_DIR").filter { it.endsWith(".apk") }
@@ -312,28 +322,70 @@ object BackupEngine {
                     return Result.failure(Exception("无法把 APK 复制到 /data/local/tmp"))
                 }
                 val downgrade = if (Prefs.allowDowngrade) "-d" else ""
-                val cmd = if (staged.size == 1)
-                    "pm install -r $downgrade -t '$stage/${staged[0]}'"
-                else
-                    "pm install-multiple -r $downgrade -t " + staged.joinToString(" ") {
-                        "'$stage/$it'"
+                var output = ""
+                var installed = false
+                if (staged.size == 1) {
+                    val single = Shell.run("pm install -r $downgrade -t '$stage/${staged[0]}'", 900)
+                    output = single.output.trim()
+                    installed = single.ok || output.contains("Success")
+                    if (!installed) {
+                        val size = Shell.run("stat -c %s '$stage/${staged[0]}'").output.trim()
+                        if (size.isNotEmpty()) {
+                            log("改用流式安装")
+                            val stream = Shell.run(
+                                "cat '$stage/${staged[0]}' | pm install -r $downgrade -t -S $size",
+                                900
+                            )
+                            output = stream.output.trim()
+                            installed = stream.ok || output.contains("Success")
+                        }
                     }
-                var install = Shell.run(cmd, 900)
-                var output = install.output.trim()
-                if (!install.ok && !output.contains("Success")) {
-                    log("改用流式安装")
-                    val size = Shell.run("stat -c %s '$stage/${staged[0]}'").output.trim()
-                    if (staged.size == 1 && size.isNotEmpty()) {
-                        install = Shell.run(
-                            "cat '$stage/${staged[0]}' | pm install -r $downgrade -t -S $size",
+                } else {
+                    // split apks are installed through a session, "pm install-multiple"
+                    // is not available on every ROM
+                    val sizes = staged.associateWith {
+                        Shell.run("stat -c %s '$stage/$it'").output.trim().toLongOrNull() ?: 0L
+                    }
+                    val total = sizes.values.sum()
+                    val create = Shell.run("pm install-create -r $downgrade -t -S $total", 300)
+                    val session = Regex("\\[(\\d+)]").find(create.output)?.groupValues?.get(1)
+                    if (session == null) {
+                        log("install-create 失败：" + create.output.trim().take(200))
+                        val multi = Shell.run(
+                            "pm install-multiple -r $downgrade -t " +
+                                    staged.joinToString(" ") { "'$stage/$it'" },
                             900
                         )
-                        output = install.output.trim()
+                        output = multi.output.trim()
+                        installed = multi.ok || output.contains("Success")
+                    } else {
+                        log("安装会话 $session，共 ${staged.size} 个分片")
+                        var written = 0
+                        for (apk in staged) {
+                            val partSize = sizes[apk] ?: 0L
+                            val write = Shell.run(
+                                "pm install-write -S $partSize $session '$apk' '$stage/$apk'",
+                                300
+                            )
+                            if (!write.ok) {
+                                log("写入 $apk 失败：" + write.output.trim().take(120))
+                                break
+                            }
+                            written++
+                        }
+                        if (written == staged.size) {
+                            val commit = Shell.run("pm install-commit $session", 900)
+                            output = commit.output.trim()
+                            installed = commit.ok && !output.contains("Failure")
+                        } else {
+                            Shell.run("pm install-abandon $session")
+                            output = "写入 split 失败（$written/${staged.size}）"
+                        }
                     }
                 }
                 Shell.run("rm -rf '$stage'")
                 log(output.take(600))
-                if (!install.ok && !output.contains("Success")) {
+                if (!installed) {
                     return Result.failure(Exception("APK 安装失败：${output.take(200)}"))
                 }
             }

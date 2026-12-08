@@ -32,6 +32,9 @@ interface CloudTarget {
 
     /** Reads a remote file, null when it does not exist / cannot be read. */
     fun read(remoteRelative: String): ByteArray?
+
+    /** Deletes a remote file or directory (best effort). */
+    fun delete(remoteRelative: String): Boolean
 }
 
 data class CloudNode(val name: String, val isDir: Boolean)
@@ -121,6 +124,13 @@ class WebDavTarget(
         return response.use {
             if (it.code in listOf(200, 206)) it.body?.bytes() else null
         }
+    }
+
+    override fun delete(remoteRelative: String): Boolean {
+        val request = newRequest("DELETE", remoteRelative, null)
+        val response = runCatching { client.newCall(request).execute() }.getOrNull()
+            ?: return false
+        return response.use { it.code in listOf(200, 202, 204, 404) }
     }
 
     override fun ensureDir(remoteRelative: String) {
@@ -234,6 +244,14 @@ class SmbTarget(
     override fun read(remoteRelative: String): ByteArray? = runCatching {
         SmbFile(url(remoteRelative), context).inputStream.use { it.readBytes() }
     }.getOrNull()
+
+    override fun delete(remoteRelative: String): Boolean = runCatching {
+        val file = SmbFile(url(remoteRelative), context)
+        if (file.exists()) {
+            file.delete()
+        }
+        true
+    }.getOrDefault(false)
 
     override fun upload(remoteRelative: String, data: ByteArray) {
         val parent = remoteRelative.trim('/').substringBeforeLast('/', "")
@@ -397,6 +415,9 @@ object CloudCatalog {
     private fun entryOf(json: JSONObject, dirRel: String): BackupEngine.Entry? {
         val pkg = json.optString("package")
         if (pkg.isEmpty()) return null
+        // drop empty / broken entries that older builds left behind
+        if (json.optLong("time") <= 0L) return null
+        if (!json.optBoolean("apk") && !json.optBoolean("data")) return null
         return BackupEngine.Entry(
             pkg = pkg,
             label = json.optString("label"),
@@ -462,7 +483,26 @@ object CloudRestore {
                 save("apk/${node.name}", target.read("${entry.dir}/apk/${node.name}"))
             }
         }
-        if (!File(root, "info.json").exists()) return null
-        return entry.copy(dir = root.absolutePath, remote = false)
+        if (!File(root, "info.json").exists()) {
+            root.deleteRecursively()
+            return null
+        }
+        val apkCount = File(root, "apk").listFiles()?.count { it.name.endsWith(".apk") } ?: 0
+        val dataOk = File(root, entry.dataFile).let { it.exists() && it.length() > 0 }
+        if (apkCount == 0 && !dataOk) {
+            // nothing usable: clean the empty directory on the cloud and locally
+            log("云端这份备份没有任何文件，已删除该目录")
+            target.delete(entry.dir)
+            root.deleteRecursively()
+            return null
+        }
+        if (entry.hasApk && apkCount == 0) log("注意：云端备份里没有 APK")
+        if (entry.hasData && !dataOk) log("注意：云端备份里没有数据")
+        return entry.copy(
+            dir = root.absolutePath,
+            remote = false,
+            hasApk = apkCount > 0,
+            hasData = dataOk,
+        )
     }
 }
