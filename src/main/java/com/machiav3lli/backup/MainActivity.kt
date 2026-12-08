@@ -115,8 +115,7 @@ fun AppRoot() {
     var showBackupSettings by remember { mutableStateOf(false) }
     var showBackups by remember { mutableStateOf(false) }
     var showOrphanRestore by remember { mutableStateOf(false) }
-    var showOrphanDelete by remember { mutableStateOf(false) }
-    var orphanDeleteEntries by remember { mutableStateOf<List<BackupEngine.Entry>>(emptyList()) }
+    var orphanScan by remember { mutableStateOf<List<BackupEngine.Entry>>(emptyList()) }
     var uninstallTargets by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
     var backupsRemote by remember { mutableStateOf(false) }
     var backupsDeleteMode by remember { mutableStateOf(false) }
@@ -189,7 +188,6 @@ fun AppRoot() {
         showLogs = false
         showBackups = false
         showOrphanRestore = false
-        showOrphanDelete = false
         showBackupSettings = false
     }
 
@@ -403,28 +401,28 @@ fun AppRoot() {
             }
             if (removed.isNotEmpty()) {
                 cloudBackups = cloudBackups.filter { it.dir !in removed }
-                orphanDeleteEntries = orphanDeleteEntries.filter { it.dir !in removed }
+                orphanScan = orphanScan.filter { it.dir !in removed }
             }
             log("完成：删除 $ok / ${list.size}")
             tick(list.size, list.size, "完成")
         }
     }
 
-    /** re-scan local + cloud for backups whose app is no longer installed */
+    /** re-scan local + cloud for backups whose app is no longer installed, then ask first */
     fun scanOrphanDelete() {
         scope.launch {
             val target = CloudFactory.current()
-            val cloud = if (target == null) cloudBackups else
+            val cloud = if (target == null) emptyList() else
                 withContext(Dispatchers.IO) {
-                    CloudCatalog.load(target) { }.getOrElse { cloudBackups }
+                    CloudCatalog.load(target) { }.getOrElse { emptyList() }
                 }
             if (target != null) cloudBackups = cloud
-            val list = withContext(Dispatchers.IO) {
+            orphanScan = withContext(Dispatchers.IO) {
                 (BackupEngine.listBackups(Prefs.backupDir) + cloud)
                     .filter { !isInstalled(it.pkg) }
                     .distinctBy { it.dir }
             }
-            orphanDeleteEntries = list
+            askAction = "deleteOrphan"
         }
     }
 
@@ -439,10 +437,6 @@ fun AppRoot() {
             uninstallTargets = list
             askAction = "uninstall"
         }
-    }
-
-    LaunchedEffect(showOrphanDelete) {
-        if (showOrphanDelete) scanOrphanDelete()
     }
 
     fun uninstallUnbacked() {
@@ -554,20 +548,23 @@ fun AppRoot() {
 
     val action = askAction
     if (action != null) {
-        val count = uninstallTargets.size
+        val isDelete = action == "deleteOrphan"
+        val count = if (isDelete) orphanScan.size else uninstallTargets.size
         AlertDialog(
             onDismissRequest = { askAction = null },
-            title = { Text("卸载未备份程序") },
+            title = { Text(if (isDelete) "删除未安装备份" else "卸载未备份程序") },
             text = {
                 Text(
-                    "将卸载 $count 个本地没有备份的程序（不含系统应用）。" +
+                    if (isDelete)
+                        "将删除 $count 份应用已卸载的备份（本地 + 云端）。删除后无法恢复。"
+                    else "将卸载 $count 个本地没有备份的程序（不含系统应用）。" +
                             "卸载后应用数据会丢失，云端备份仍在的话可以重新安装还原。"
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     askAction = null
-                    uninstallUnbacked()
+                    if (isDelete) deleteMany(orphanScan) else uninstallUnbacked()
                 }) { Text("继续", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
@@ -617,7 +614,6 @@ fun AppRoot() {
             showBackupSettings -> showBackupSettings = false
             showBackups      -> showBackups = false
             showOrphanRestore -> showOrphanRestore = false
-            showOrphanDelete -> showOrphanDelete = false
             showLogs         -> showLogs = false
             tab != 0         -> tab = 0
             else             -> activity?.finish()
@@ -730,18 +726,6 @@ fun AppRoot() {
                     onRestore = { entries, apk, data -> restoreEntries(entries, apk, data) }
                 )
 
-                showOrphanDelete -> BackupsPage(
-                    entries = orphanDeleteEntries,
-                    remote = false,
-                    deleteMode = true,
-                    busy = progressTitle != null,
-                    onBack = { showOrphanDelete = false },
-                    onRestore = { },
-                    onDeleteOne = { entry -> deleteEntry(entry) },
-                    onDeleteSelected = { list -> deleteMany(list) },
-                    title = "删除未安装备份"
-                )
-
                 showOrphanRestore -> BackupsPage(
                     entries = orphanBackups,
                     remote = false,
@@ -825,7 +809,7 @@ fun AppRoot() {
                     },
                     onOpenPending = { appsMode = 2 },
                     onOpenOrphanRestore = { showOrphanRestore = true },
-                    onDeleteOrphanBackups = { showOrphanDelete = true },
+                    onDeleteOrphanBackups = { scanOrphanDelete() },
                     onUninstallUnbacked = { scanUninstallTargets() },
                     onDeleteBackups = { remote -> askDeleteTarget = remote }
                 )
