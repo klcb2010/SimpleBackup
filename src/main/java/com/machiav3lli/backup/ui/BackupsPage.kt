@@ -97,14 +97,14 @@ fun BackupsPage(
                 )
             }
             if (selectable && entries.isNotEmpty()) {
+                TextButton(onClick = { unchecked.clear() }) {
+                    Text("全选", style = MaterialTheme.typography.labelMedium)
+                }
                 TextButton(onClick = {
-                    val allSelected = selected.size == entries.size
-                    if (allSelected) {
-                        entries.forEach { unchecked[it.dir] = true }
-                    } else {
-                        unchecked.clear()
+                    entries.forEach {
+                        if (unchecked[it.dir] != true) unchecked[it.dir] = true else unchecked.remove(it.dir)
                     }
-                }) { Text(if (selected.size == entries.size) "反选" else "全选") }
+                }) { Text("反选", style = MaterialTheme.typography.labelMedium) }
             }
         }
 

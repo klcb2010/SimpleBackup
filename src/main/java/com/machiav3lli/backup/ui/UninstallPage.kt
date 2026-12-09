@@ -78,10 +78,14 @@ fun UninstallPage(
                 )
             }
             if (apps.isNotEmpty()) {
+                TextButton(onClick = { apps.forEach { checked[it.pkg] = true } }) {
+                    Text("全选", style = MaterialTheme.typography.labelMedium)
+                }
                 TextButton(onClick = {
-                    if (selected.size == apps.size) checked.clear()
-                    else apps.forEach { checked[it.pkg] = true }
-                }) { Text(if (selected.size == apps.size) "反选" else "全选") }
+                    apps.forEach {
+                        if (checked[it.pkg] == true) checked.remove(it.pkg) else checked[it.pkg] = true
+                    }
+                }) { Text("反选", style = MaterialTheme.typography.labelMedium) }
             }
         }
 

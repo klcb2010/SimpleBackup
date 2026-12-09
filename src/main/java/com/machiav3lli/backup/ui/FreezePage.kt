@@ -86,10 +86,14 @@ fun FreezePage(
                 )
             }
             if (candidates.isNotEmpty()) {
+                TextButton(onClick = { candidates.forEach { checked[it.pkg] = true } }) {
+                    Text("全选", style = MaterialTheme.typography.labelMedium)
+                }
                 TextButton(onClick = {
-                    if (selected.size == candidates.size) checked.clear()
-                    else candidates.forEach { checked[it.pkg] = true }
-                }) { Text(if (selected.size == candidates.size) "反选" else "全选") }
+                    candidates.forEach {
+                        if (checked[it.pkg] == true) checked.remove(it.pkg) else checked[it.pkg] = true
+                    }
+                }) { Text("反选", style = MaterialTheme.typography.labelMedium) }
             }
         }
 

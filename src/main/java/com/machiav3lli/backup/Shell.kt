@@ -99,6 +99,10 @@ object Shell {
         return !bad
     }
 
+    /** Exact byte size of a file (stat), 0 when missing/unreadable. */
+    fun fileBytes(path: String): Long =
+        run("stat -c %s '${esc(path)}' 2>/dev/null").output.trim().toLongOrNull() ?: 0L
+
     fun sizeKb(path: String): Long =
         run("du -sk '${esc(path)}' 2>/dev/null | cut -f1").output.trim().toLongOrNull() ?: 0L
 

@@ -38,6 +38,7 @@ object BackupEngine {
     private const val INFO = "info.json"
     private const val APK_DIR = "apk"
     private const val DATA_FILE = "data.tar.gz"
+    private const val DATA_DIR_NAME = "data"
     private const val DATA_ENC_FILE = "data.tar.gz.enc"
     private const val SSAID_FILE = "ssaid.txt"
     private const val MAGIC = "CBA1"
@@ -135,6 +136,7 @@ object BackupEngine {
         val dir = "$root/${app.pkg}/$stamp"
         if (!Shell.mkdirs(dir)) return Result.failure(Exception("无法创建备份目录：$dir"))
         log("目录：$dir")
+        log("环境：" + Shell.run("tar --version 2>&1 | head -1").output.trim().ifEmpty { "tar 不可用" })
 
         var apkOk = false
         if (doApk) {
@@ -159,8 +161,9 @@ object BackupEngine {
         var dataFile = DATA_FILE
         var cipher = CIPHER_NONE
         if (doData) {
-            val dataDir = "/data/data/${app.pkg}"
-            if (!Shell.isDir(dataDir)) {
+            val dataDir = dataDirOf(app.pkg)
+            log("数据目录：" + (dataDir ?: "找不到"))
+            if (dataDir == null) {
                 log("该应用没有数据目录，跳过数据")
             } else {
                 val sizeKb = Shell.sizeKb(dataDir)
@@ -179,24 +182,43 @@ object BackupEngine {
                         "cd '$dataDir' && tar $gz '$dir/$DATA_FILE'$exclude . 2>'$errFile'",
                         3600
                     )
-                    var packedKb = Shell.sizeKb("$dir/$DATA_FILE")
+                    var packedKb = Shell.fileBytes("$dir/$DATA_FILE")
                     if ((!pack.ok || packedKb <= 0) && exclude.isNotEmpty()) {
                         log("排除缓存失败，改为完整打包")
                         pack = Shell.run(
                             "cd '$dataDir' && tar $gz '$dir/$DATA_FILE' . 2>'$errFile'",
                             3600
                         )
-                        packedKb = Shell.sizeKb("$dir/$DATA_FILE")
+                        packedKb = Shell.fileBytes("$dir/$DATA_FILE")
                     }
                     val tarErr = Shell.readText(errFile)?.trim().orEmpty()
                     dataOk = pack.ok && packedKb > 0
                     if (!dataOk) {
                         log("数据打包失败（tar 退出码 ${pack.code}）：${tarErr.take(300)}")
+                        log("改用直接复制数据目录")
+                        val plainDir = "$dir/$DATA_DIR_NAME"
+                        Shell.run("rm -rf '$plainDir'")
+                        val copy = Shell.run(
+                            "mkdir -p '$plainDir' && cp -a '$dataDir/.' '$plainDir/' 2>'$errFile'",
+                            3600
+                        )
+                        val copiedFiles = Shell.list(plainDir).size
+                        if (copy.ok && copiedFiles > 0) {
+                            dataFile = DATA_DIR_NAME
+                            dataOk = true
+                            Shell.run("rm -f '$errFile'")
+                            log("已直接复制数据目录（$copiedFiles 个顶层条目）")
+                        } else {
+                            log(
+                                "复制数据目录也失败：" +
+                                        (Shell.readText(errFile) ?: copy.output).take(300)
+                            )
+                        }
                     } else {
                         Shell.run("rm -f '$errFile'")
                         Shell.run("chmod 644 '$dir/$DATA_FILE'")
                         log(
-                            "数据已打包（$packedKb KB）" +
+                            "数据已打包（${packedKb / 1024} KB）" +
                                     if (tarErr.isNotEmpty()) "，部分文件被跳过" else ""
                         )
                         if (Prefs.encryptData) {
@@ -405,7 +427,7 @@ object BackupEngine {
         if (doData && entry.hasData) {
             log("还原数据")
             Shell.run("am force-stop '${entry.pkg}'")
-            val target = "/data/data/${entry.pkg}"
+            val target = dataDirOf(entry.pkg) ?: "/data/data/${entry.pkg}"
             Shell.mkdirs(target)
 
             var workFile = "${entry.dir}/${entry.dataFile}"
@@ -424,6 +446,23 @@ object BackupEngine {
             }
 
             // make sure the archive really holds something before touching the app data
+            if (entry.dataFile == DATA_DIR_NAME && Shell.isDir("${entry.dir}/$DATA_DIR_NAME")) {
+                log("直接复制数据目录")
+                val copy = Shell.run(
+                    "cp -a '${entry.dir}/$DATA_DIR_NAME/.' '$target/' 2>&1",
+                    3600
+                )
+                if (!copy.ok) {
+                    return Result.failure(Exception("复制数据失败：${copy.output.take(200)}"))
+                }
+                log("数据已还原")
+                if (Prefs.restorePermissions || Prefs.restoreSpecial) {
+                    fixDataPermissions(target, log)
+                }
+                if (Prefs.restoreSsaid && entry.hasSsaid) restoreSsaid(entry, log)
+                return Result.success(Unit)
+            }
+
             val probe = Shell.run(
                 "gzip -dc '$workFile' 2>/dev/null | tar -t 2>/dev/null | head -3",
                 1800
@@ -443,16 +482,7 @@ object BackupEngine {
                 return Result.failure(Exception("数据解包失败：${unpack.output.take(200)}"))
             }
 
-            if (Prefs.restorePermissions) {
-                val owner = Shell.run("stat -c %u:%g '$target'").output.trim()
-                if (owner.contains(":")) Shell.run("chown -R $owner '$target'")
-                log("已还原运行权限")
-            }
-            if (Prefs.restoreSpecial) {
-                Shell.run("restorecon -R '$target' 2>/dev/null")
-                Shell.run("chmod 771 '$target' 2>/dev/null")
-                log("已还原特殊权限与 SELinux 上下文")
-            }
+            fixDataPermissions(target, log)
             log("数据已还原")
 
             if (Prefs.restoreSsaid && entry.hasSsaid) {
@@ -461,6 +491,32 @@ object BackupEngine {
         }
 
         return Result.success(Unit)
+    }
+
+    /** chown / chmod / restorecon after writing app data. */
+    private fun fixDataPermissions(target: String, log: (String) -> Unit) {
+        if (Prefs.restorePermissions) {
+            val owner = Shell.run("stat -c %u:%g '$target'").output.trim()
+            if (owner.contains(":")) Shell.run("chown -R $owner '$target'")
+            log("已还原运行权限")
+        }
+        if (Prefs.restoreSpecial) {
+            Shell.run("restorecon -R '$target' 2>/dev/null")
+            Shell.run("chmod 771 '$target' 2>/dev/null")
+            log("已还原特殊权限与 SELinux 上下文")
+        }
+    }
+
+    /** Real path of the app data directory, null when the app has none. */
+    private fun dataDirOf(pkg: String): String? {
+        val candidates = listOf(
+            "/data/data/$pkg",
+            "/data/user/0/$pkg",
+            "/data/user_de/0/$pkg",
+        )
+        candidates.firstOrNull { Shell.isDir(it) }?.let { return it }
+        val link = Shell.run("readlink -f '/data/data/$pkg' 2>/dev/null").output.trim()
+        return if (link.isNotEmpty() && Shell.isDir(link)) link else null
     }
 
     fun delete(entry: Entry): Boolean = Shell.delete(entry.dir)

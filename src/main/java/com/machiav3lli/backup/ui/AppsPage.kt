@@ -143,15 +143,21 @@ fun AppsPage(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            TextButton(onClick = { unchecked.clear() }) {
+                Text("全选", style = MaterialTheme.typography.labelMedium)
+            }
             TextButton(onClick = {
-                val allSelected = selectedCount == total && total > 0
-                if (allSelected) {
-                    if (restore) latestBackups.forEach { unchecked[it.dir] = true }
-                    else baseApps.forEach { unchecked[it.pkg] = true }
+                // really invert: checked become unchecked and vice versa
+                if (restore) {
+                    latestBackups.forEach {
+                        if (isChecked(it.dir)) unchecked[it.dir] = true else unchecked.remove(it.dir)
+                    }
                 } else {
-                    unchecked.clear()
+                    baseApps.forEach {
+                        if (isChecked(it.pkg)) unchecked[it.pkg] = true else unchecked.remove(it.pkg)
+                    }
                 }
-            }) { Text(if (selectedCount == total && total > 0) "反选" else "全选") }
+            }) { Text("反选", style = MaterialTheme.typography.labelMedium) }
         }
 
         // where: restore source (local / cloud) or backup target (local / cloud, both on)
