@@ -89,6 +89,7 @@ fun HomePage(
     rootOk: Boolean?,
     storage: Pair<Long, Long>,
     busy: Boolean,
+    cloudReady: Boolean,
     onOpenApps: (Boolean) -> Unit,
     onOpenPending: () -> Unit,
     onOpenOrphanRestore: () -> Unit,
@@ -229,6 +230,7 @@ fun HomePage(
                     ) { Text("查看本地备份") }
                     OutlinedButton(
                         onClick = { onOpenBackups(true) },
+                        enabled = !busy && cloudReady,
                         modifier = Modifier.weight(1f)
                     ) { Text("查看云端备份") }
                 }
@@ -241,7 +243,7 @@ fun HomePage(
                     ) { Text("删除本地备份") }
                     OutlinedButton(
                         onClick = { onDeleteBackups(true) },
-                        enabled = !busy,
+                        enabled = !busy && cloudReady,
                         modifier = Modifier.weight(1f)
                     ) { Text("删除云端备份") }
                 }

@@ -690,6 +690,7 @@ fun AppRoot() {
                     restore = mode == 1,
                     pendingOnly = mode == 2,
                     resetKey = selectionReset,
+                    cloudReady = Prefs.cloudType != "none" && cloudBackups.isNotEmpty(),
                     backups = backups,
                     cloudBackups = cloudBackups,
                     cloudLoading = cloudLoading,
@@ -859,6 +860,7 @@ fun AppRoot() {
                     rootOk = rootOk,
                     storage = storage,
                     busy = progressTitle != null,
+                    cloudReady = Prefs.cloudType != "none" && cloudBackups.isNotEmpty(),
                     onOpenApps = { restore ->
                         if (restore) restoreSource = SOURCE_LOCAL
                         appsMode = if (restore) 1 else 0

@@ -62,6 +62,7 @@ fun AppsPage(
     onRestore: (List<BackupEngine.Entry>, Boolean, Boolean) -> Unit,
     pendingOnly: Boolean = false,
     resetKey: Int = 0,
+    cloudReady: Boolean = false,
 ) {
     val sourceEntries = remember(backups, cloudBackups, restoreSource) {
         if (restoreSource == SOURCE_CLOUD) cloudBackups else backups
@@ -81,6 +82,16 @@ fun AppsPage(
     // only *unchecked* keys are stored: everything is selected by default and a
     // tap is always reflected immediately, no matter what the list state is
     val unchecked = remember { mutableStateMapOf<String, Boolean>() }
+
+    // an unreachable cloud must not stay highlighted
+    LaunchedEffect(cloudReady, cloudLoading, restoreSource) {
+        if (restore && restoreSource == SOURCE_CLOUD && !cloudReady && !cloudLoading) {
+            onRestoreSource(SOURCE_LOCAL)
+        }
+    }
+    LaunchedEffect(cloudReady) {
+        if (!cloudReady) toCloud = false
+    }
 
     // clears the ticks after a batch job finished
     LaunchedEffect(resetKey) {

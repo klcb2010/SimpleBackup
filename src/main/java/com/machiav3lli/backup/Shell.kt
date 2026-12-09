@@ -49,8 +49,9 @@ object Shell {
 
     private fun candidates(): List<List<String>> = listOf(
         listOf("-c"),
-        listOf("-mm", "-c"),
+        listOf("-M", "-c"),            // KernelSU / Magisk: global mount namespace
         listOf("--mount-master", "-c"),
+        listOf("-W", "-c"),            // KernelSU: no fd wrapper
         listOf("--context", "u:r:magisk:s0", "-c"),
     )
 
@@ -58,8 +59,10 @@ object Shell {
     private fun suMode(): List<String> {
         suArgs?.let { return it }
         for (candidate in candidates()) {
-            val probe = exec(candidate, "ls /data/data 2>/dev/null | head -1", 25)
-            if (probe.output.trim().isNotEmpty()) {
+            // a real root shell sees every package, an isolated one only a few
+            val probe = exec(candidate, "ls /data/data 2>/dev/null | wc -l", 25)
+            val count = probe.output.trim().toIntOrNull() ?: 0
+            if (count >= 20) {
                 suArgs = candidate
                 return candidate
             }
@@ -72,13 +75,20 @@ object Shell {
     fun run(command: String, timeoutSeconds: Long = 600): Result =
         exec(suMode(), command, timeoutSeconds)
 
-    /** Human readable report of every su form, for the backup log. */
-    fun suProbe(): String {
+    /**
+     * Human readable report of every su form for one package, used by the
+     * backup log: shows the SELinux domain, how many entries /data/data has and
+     * whether the app data directory is visible at all.
+     */
+    fun suProbe(pkg: String = ""): String {
         val report = StringBuilder()
+        val check = if (pkg.isEmpty()) ""
+        else "; ls -d '/data/data/$pkg' 2>&1; ls '/data/data/$pkg' 2>/dev/null | wc -l"
         for (candidate in candidates()) {
             val probe = exec(
                 candidate,
-                "cat /proc/self/attr/current 2>/dev/null; ls /data/data 2>&1 | head -2",
+                "cat /proc/self/attr/current 2>/dev/null | tr -d '\\000'; " +
+                        "ls /data/data 2>/dev/null | wc -l" + check,
                 25
             )
             report.append("su ").append(candidate.joinToString(" ")).append(" → ")
