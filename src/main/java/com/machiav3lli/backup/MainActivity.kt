@@ -111,6 +111,7 @@ fun AppRoot() {
     var toast by remember { mutableStateOf<String?>(null) }
     var appsKey by remember { mutableStateOf(0) }
     var selectionReset by remember { mutableStateOf(0) }
+    var refreshTick by remember { mutableStateOf(0) }
     var backupsKey by remember { mutableStateOf(0) }
     var restoreSource by remember { mutableStateOf(SOURCE_LOCAL) }
     var cloudBackups by remember { mutableStateOf<List<BackupEngine.Entry>>(emptyList()) }
@@ -147,7 +148,7 @@ fun AppRoot() {
     }
 
     /** backups (local and cloud) whose app is no longer installed */
-    val orphanBackups = remember(backups, cloudBackups) {
+    val orphanBackups = remember(backups, cloudBackups, refreshTick) {
         (backups + cloudBackups)
             .filter { !isInstalled(it.pkg) }
             .distinctBy { it.dir }
@@ -282,11 +283,14 @@ fun AppRoot() {
     }
 
     LaunchedEffect(showOrphanRestore) {
-        if (showOrphanRestore) reload()
+        if (!showOrphanRestore) return@LaunchedEffect
+        refreshTick++
+        reload()
     }
 
     LaunchedEffect(appsMode) {
         if (appsMode == null) return@LaunchedEffect
+        refreshTick++
         reload()
         reloadApps()
     }
@@ -344,6 +348,7 @@ fun AppRoot() {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             progressTitle = null
             selectionReset++
+            refreshTick++
             reload()
             if (refreshApps) reloadApps()
         }
