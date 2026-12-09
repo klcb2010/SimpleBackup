@@ -137,6 +137,7 @@ object BackupEngine {
         if (!Shell.mkdirs(dir)) return Result.failure(Exception("无法创建备份目录：$dir"))
         log("目录：$dir")
         log("环境：" + Shell.run("tar --version 2>&1 | head -1").output.trim().ifEmpty { "tar 不可用" })
+        log("root：" + Shell.run("id -u; id 2>/dev/null | cut -d' ' -f1-2").output.trim().replace("\n", " / "))
 
         var apkOk = false
         if (doApk) {
@@ -161,11 +162,9 @@ object BackupEngine {
         var dataFile = DATA_FILE
         var cipher = CIPHER_NONE
         if (doData) {
-            val dataDir = dataDirOf(app.pkg)
-            log("数据目录：" + (dataDir ?: "找不到"))
-            if (dataDir == null) {
-                log("该应用没有数据目录，跳过数据")
-            } else {
+            val dataDir = dataDirOf(app.pkg) ?: "/data/data/${app.pkg}"
+            log("数据目录：$dataDir（" + if (Shell.isDir(dataDir)) "存在" else "未检测到，仍尝试打包" + "）")
+            run {
                 val sizeKb = Shell.sizeKb(dataDir)
                 val limitMb = Prefs.dataSizeLimitMb
                 if (limitMb > 0 && sizeKb > limitMb * 1024L) {
