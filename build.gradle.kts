@@ -25,8 +25,8 @@ android {
         applicationId = "com.machiav3lli.backup"
         minSdk = 26
         targetSdk = 36
-        versionCode = 48
-        versionName = "1.4.27"
+        versionCode = 49
+        versionName = "1.4.28"
     }
 
     signingConfigs {

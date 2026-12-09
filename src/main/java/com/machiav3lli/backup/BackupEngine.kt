@@ -549,11 +549,14 @@ object BackupEngine {
         log: (String) -> Unit,
     ) {
         if (Prefs.restorePermissions) {
-            // the package manager knows the real uid (also for cloned apps),
-            // prefer it over whatever the directory currently claims
+            // ask several sources: they disagree on some ROMs, and only the one
+            // that matches the running process keeps the app able to read its data
+            val pmLine = Shell.run("pm list packages -U 2>/dev/null | grep '$pkg'").output.trim()
+            val pmUid = Regex("uid:(\\d+)").find(pmLine)?.groupValues?.get(1)
             val dump = Shell.run("dumpsys package '$pkg' 2>/dev/null | grep -m1 'userId='").output
-            val dumpOwner = Regex("userId=(\\d+)").find(dump)
-                ?.let { "${it.groupValues[1]}:${it.groupValues[1]}" }
+            val dumpUid = Regex("userId=(\\d+)").find(dump)?.groupValues?.get(1)
+            log("pm uid=$pmUid dumpsys uid=$dumpUid 目录属主=$knownOwner")
+            val dumpOwner = (pmUid ?: dumpUid)?.let { "$it:$it" }
             var owner = dumpOwner ?: knownOwner
             if (owner == null) {
                 val stat = Shell.run("stat -c %u:%g '$target' 2>/dev/null").output
