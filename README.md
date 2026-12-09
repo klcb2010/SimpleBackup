@@ -64,6 +64,7 @@
 
 - **不校验设备 ID**。只要备份的 `cipher` 和 `compression` 与当前版本一致就能还原；不一致会明确提示原因。
 - 加密备份要用备份时设的同一个密码。
+- 已安装同版本时**跳过安装**，只还原数据（避免 /data/app 目录变化把 B 站这类记路径的应用搞崩）。
 - 装 APK 走 `pm install-create / install-write / install-commit` 会话安装，不依赖 `install-multiple`。
 - 已安装同一版本时会按「无需卸载即可降级」设置决定是否用 `pm install -d` 覆盖。
 - 还原 SSAID 的应用，需要重启设备才生效。
