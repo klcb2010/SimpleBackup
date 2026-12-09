@@ -374,6 +374,7 @@ object CloudSync {
             val items = ArrayList<Pair<String, String>>()
             if (entry.hasData) items.add(entry.dataFile to entry.dataFile)
             if (entry.hasSsaid) items.add("ssaid.txt" to "ssaid.txt")
+            if (entry.hasPerms) items.add("perms.txt" to "perms.txt")
             if (entry.hasApk) {
                 target.ensureDir("$remoteDir/apk")
                 for (apk in Shell.list("${entry.dir}/apk").filter { it.endsWith(".apk") }) {
@@ -605,6 +606,7 @@ object CloudCatalog {
             sizeBytes = json.optLong("size"),
             dataFile = json.optString("dataFile", "data.tar.gz"),
             hasSsaid = json.optBoolean("ssaid"),
+            hasPerms = json.optBoolean("perms"),
             remote = true,
         )
     }
@@ -654,6 +656,10 @@ object CloudRestore {
             val dataBytes = target.read("${entry.dir}/${entry.dataFile}")
             if (dataBytes == null) failed = true
             save(entry.dataFile, dataBytes)
+        }
+        for (extra in listOf("ssaid.txt", "perms.txt")) {
+            val bytes = target.read("${entry.dir}/$extra")
+            if (bytes != null) save(extra, bytes)
         }
         if (entry.hasApk) {
             val nodes = runCatching { target.list("${entry.dir}/apk") }.getOrDefault(emptyList())

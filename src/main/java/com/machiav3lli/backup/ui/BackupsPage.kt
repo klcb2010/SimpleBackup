@@ -301,7 +301,8 @@ fun BackupsPage(
                     Text(
                         "内容：" + (if (current.hasApk) "APK " else "") +
                                 (if (current.hasData) "数据" else "") +
-                                (if (current.hasSsaid) " SSAID" else ""),
+                                (if (current.hasSsaid) " SSAID" else "") +
+                                (if (current.hasPerms) " 权限" else ""),
                         style = MaterialTheme.typography.bodySmall
                     )
                     Text("签名：" + current.signature, style = MaterialTheme.typography.bodySmall)

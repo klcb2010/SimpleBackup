@@ -41,6 +41,7 @@ object BackupEngine {
     private const val DATA_DIR_NAME = "data"
     private const val DATA_ENC_FILE = "data.tar.gz.enc"
     private const val SSAID_FILE = "ssaid.txt"
+    private const val PERMS_FILE = "perms.txt"
     private const val MAGIC = "CBA1"
 
     data class Entry(
@@ -56,6 +57,7 @@ object BackupEngine {
         val sizeBytes: Long,
         val dataFile: String = DATA_FILE,
         val hasSsaid: Boolean = false,
+        val hasPerms: Boolean = false,
         val remote: Boolean = false,
     ) {
         val stamp: String get() = dir.substringAfterLast('/')
@@ -112,6 +114,7 @@ object BackupEngine {
             sizeBytes = json.optLong("size"),
             dataFile = json.optString("dataFile", DATA_FILE),
             hasSsaid = json.optBoolean("ssaid"),
+            hasPerms = json.optBoolean("perms"),
         ).takeIf { it.pkg.isNotEmpty() && (it.hasApk || it.hasData) }
     } catch (t: Throwable) {
         null
@@ -247,6 +250,17 @@ object BackupEngine {
             }
         }
 
+        var permsOk = false
+        if (doData && Prefs.restorePermissions) {
+            val perms = collectPerms(app.pkg)
+            if (perms.isNotEmpty()) {
+                permsOk = Shell.writeText("$dir/$PERMS_FILE", perms.joinToString("\n") + "\n")
+                log(if (permsOk) "已保存权限 ${perms.size} 项" else "权限保存失败")
+            } else {
+                log("没有可保存的权限记录")
+            }
+        }
+
         var ssaidOk = false
         if (doData && Prefs.restoreSsaid) {
             val out = Shell.run(
@@ -275,6 +289,7 @@ object BackupEngine {
             put("compression", COMPRESSION_GZIP)
             put("dataFile", dataFile)
             put("ssaid", ssaidOk)
+            put("perms", permsOk)
             put("size", size)
             put("device", android.os.Build.MODEL)
         }
@@ -300,6 +315,7 @@ object BackupEngine {
                 sizeBytes = size,
                 dataFile = dataFile,
                 hasSsaid = ssaidOk,
+                hasPerms = permsOk,
             )
         )
     }
@@ -523,6 +539,10 @@ object BackupEngine {
             val files = Shell.run("find '$target' -type f 2>/dev/null | wc -l").output.trim()
             log("数据已还原（$files 个文件）")
 
+            if (Prefs.restorePermissions) {
+                restorePerms(entry, log)
+            }
+
             if (Prefs.restoreSsaid && entry.hasSsaid) {
                 restoreSsaid(entry, log)
             }
@@ -611,6 +631,68 @@ object BackupEngine {
     }
 
     /* ----------------------------------------------------------------- ssid */
+
+    /**
+     * Runtime permission grants and app-ops live in the system
+     * (runtime-permissions.xml / appops.xml), not inside the app data
+     * directory, so a data-only restore loses all of them and the app asks
+     * again (notifications, camera, ...). Collected on backup, replayed with
+     * pm grant / cmd appops set on restore.
+     */
+    private fun collectPerms(pkg: String): List<String> {
+        val result = ArrayList<String>()
+        val dump = Shell.run("dumpsys package '$pkg' 2>/dev/null", 120).output
+        var inRuntime = false
+        for (line in dump.lines()) {
+            val trimmed = line.trim()
+            if (trimmed == "runtime permissions:") {
+                inRuntime = true
+                continue
+            }
+            if (!inRuntime || trimmed.isEmpty()) continue
+            // a new section starts with exactly four spaces of indentation
+            if (line.startsWith("    ") && !line.startsWith("      ")) {
+                inRuntime = false
+                continue
+            }
+            val m = Regex("^(\\S+): granted=true").find(trimmed)
+            if (m != null) result.add("P:" + m.groupValues[1])
+        }
+        val ops = Shell.run("cmd appops get '$pkg' 2>/dev/null", 60).output
+        for (line in ops.lines()) {
+            val m = Regex("^\\s+([\\w.:]+):\\s+allow").find(line)
+            if (m != null) result.add("O:" + m.groupValues[1])
+        }
+        return result.distinct()
+    }
+
+    private fun restorePerms(entry: Entry, log: (String) -> Unit) {
+        val raw = Shell.readText("${entry.dir}/$PERMS_FILE")?.trim().orEmpty()
+        if (raw.isEmpty()) {
+            log("没有保存的权限记录，跳过")
+            return
+        }
+        var perms = 0
+        var ops = 0
+        var failed = 0
+        for (line in raw.lines()) {
+            val item = line.trim()
+            if (item.isEmpty()) continue
+            val res = when {
+                item.startsWith("P:") ->
+                    Shell.run("pm grant '${entry.pkg}' '${item.removePrefix("P:")}' 2>&1", 60)
+                item.startsWith("O:") ->
+                    Shell.run("cmd appops set '${entry.pkg}' '${item.removePrefix("O:")}' allow 2>&1", 60)
+                else -> null
+            } ?: continue
+            if (res.code == 0) {
+                if (item.startsWith("P:")) perms++ else ops++
+            } else {
+                failed++
+            }
+        }
+        log("权限已还原：运行时 $perms 项，特殊 $ops 项" + if (failed > 0) "，失败 $failed 项" else "")
+    }
 
     private fun restoreSsaid(entry: Entry, log: (String) -> Unit) {
         val ssaid = Shell.readText("${entry.dir}/$SSAID_FILE")?.trim().orEmpty()
