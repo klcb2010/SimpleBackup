@@ -7,7 +7,7 @@
 - 云端：WebDAV、SMB（Windows 共享 / NAS）
 - 日志：每次备份、还原都落盘，可设自动清理
 
-版本 1.4.14，最低 Android 8.0（API 26），需要 root。
+版本 1.4.15，最低 Android 8.0（API 26），需要 root。
 
 ---
 
@@ -67,6 +67,7 @@
 - 装 APK 走 `pm install-create / install-write / install-commit` 会话安装，不依赖 `install-multiple`。
 - 已安装同一版本时会按「无需卸载即可降级」设置决定是否用 `pm install -d` 覆盖。
 - 还原 SSAID 的应用，需要重启设备才生效。
+- 还原数据前会先校验备份里的数据包，空包/损坏会直接报「只能还原程序」，不会静默跳过。
 
 ---
 

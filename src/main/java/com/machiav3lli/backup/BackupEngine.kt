@@ -169,26 +169,36 @@ object BackupEngine {
                     log("数据 ${sizeKb / 1024} MB 超过限制 ${limitMb} MB，跳过数据")
                 } else {
                     val level = Prefs.compressionLevel
-                    log("打包数据（约 ${sizeKb / 1024} MB，gzip -$level）")
-                    val exclude = if (Prefs.backupCache)
-                        "" else "--exclude=./cache --exclude=./code_cache"
+                    log("打包数据（约 ${sizeKb / 1024} MB，" + if (level > 0) "gzip）" else "不压缩）")
+                    val errFile = "$dir/.tar_err"
+                    // a real file (not a pipe) keeps tar's exit code meaningful
+                    val gz = if (level > 0) "-czf" else "-cf"
+                    val exclude = if (Prefs.backupCache) ""
+                        else " --exclude=./cache --exclude=./code_cache"
                     var pack = Shell.run(
-                        "cd '$dataDir' && tar -cf - $exclude . 2>/dev/null | gzip -$level > '$dir/$DATA_FILE'",
+                        "cd '$dataDir' && tar $gz '$dir/$DATA_FILE'$exclude . 2>'$errFile'",
                         3600
                     )
-                    if ((!pack.ok || Shell.sizeKb("$dir/$DATA_FILE") <= 0) && exclude.isNotEmpty()) {
+                    var packedKb = Shell.sizeKb("$dir/$DATA_FILE")
+                    if ((!pack.ok || packedKb <= 0) && exclude.isNotEmpty()) {
                         log("排除缓存失败，改为完整打包")
                         pack = Shell.run(
-                            "cd '$dataDir' && tar -cf - . 2>/dev/null | gzip -$level > '$dir/$DATA_FILE'",
+                            "cd '$dataDir' && tar $gz '$dir/$DATA_FILE' . 2>'$errFile'",
                             3600
                         )
+                        packedKb = Shell.sizeKb("$dir/$DATA_FILE")
                     }
-                    dataOk = pack.ok && Shell.sizeKb("$dir/$DATA_FILE") > 0
+                    val tarErr = Shell.readText(errFile)?.trim().orEmpty()
+                    dataOk = pack.ok && packedKb > 0
                     if (!dataOk) {
-                        log("数据打包失败：${pack.output.take(200)}")
+                        log("数据打包失败（tar 退出码 ${pack.code}）：${tarErr.take(300)}")
                     } else {
+                        Shell.run("rm -f '$errFile'")
                         Shell.run("chmod 644 '$dir/$DATA_FILE'")
-                        log("数据已打包（${Shell.sizeKb("$dir/$DATA_FILE")} KB）")
+                        log(
+                            "数据已打包（$packedKb KB）" +
+                                    if (tarErr.isNotEmpty()) "，部分文件被跳过" else ""
+                        )
                         if (Prefs.encryptData) {
                             if (Prefs.encryptPassword.isEmpty()) {
                                 log("已开启加密但没有设置密码，本次未加密")
@@ -413,12 +423,23 @@ object BackupEngine {
                 decrypted = out
             }
 
+            // make sure the archive really holds something before touching the app data
+            val probe = Shell.run(
+                "gzip -dc '$workFile' 2>/dev/null | tar -t 2>/dev/null | head -3",
+                1800
+            )
+            if (probe.output.trim().isEmpty()) {
+                decrypted?.delete()
+                return Result.failure(
+                    Exception("这份备份里没有可用的数据（数据包为空或已损坏），只能还原程序")
+                )
+            }
             val unpack = Shell.run(
-                "gzip -dc '$workFile' | tar -xf - -C '$target'",
+                "gzip -dc '$workFile' | tar -xf - -C '$target' 2>&1",
                 3600
             )
             decrypted?.delete()
-            if (!unpack.ok) {
+            if (!unpack.ok || unpack.output.contains("Error", true)) {
                 return Result.failure(Exception("数据解包失败：${unpack.output.take(200)}"))
             }
 

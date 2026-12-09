@@ -110,6 +110,7 @@ fun AppRoot() {
     var progressMessage by remember { mutableStateOf("") }
     var toast by remember { mutableStateOf<String?>(null) }
     var appsKey by remember { mutableStateOf(0) }
+    var selectionReset by remember { mutableStateOf(0) }
     var backupsKey by remember { mutableStateOf(0) }
     var restoreSource by remember { mutableStateOf(SOURCE_LOCAL) }
     var cloudBackups by remember { mutableStateOf<List<BackupEngine.Entry>>(emptyList()) }
@@ -342,6 +343,7 @@ fun AppRoot() {
             }
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             progressTitle = null
+            selectionReset++
             reload()
             if (refreshApps) reloadApps()
         }
@@ -687,6 +689,7 @@ fun AppRoot() {
                     apps = apps,
                     restore = mode == 1,
                     pendingOnly = mode == 2,
+                    resetKey = selectionReset,
                     backups = backups,
                     cloudBackups = cloudBackups,
                     cloudLoading = cloudLoading,

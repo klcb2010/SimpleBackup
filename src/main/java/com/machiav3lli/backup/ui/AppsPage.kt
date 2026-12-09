@@ -61,6 +61,7 @@ fun AppsPage(
     onBackup: (List<AppEntry>, Boolean, Boolean, Boolean, Boolean) -> Unit,
     onRestore: (List<BackupEngine.Entry>, Boolean, Boolean) -> Unit,
     pendingOnly: Boolean = false,
+    resetKey: Int = 0,
 ) {
     val sourceEntries = remember(backups, cloudBackups, restoreSource) {
         if (restoreSource == SOURCE_CLOUD) cloudBackups else backups
@@ -80,6 +81,11 @@ fun AppsPage(
     // only *unchecked* keys are stored: everything is selected by default and a
     // tap is always reflected immediately, no matter what the list state is
     val unchecked = remember { mutableStateMapOf<String, Boolean>() }
+
+    // clears the ticks after a batch job finished
+    LaunchedEffect(resetKey) {
+        if (resetKey > 0) unchecked.clear()
+    }
 
     fun isChecked(key: String): Boolean = unchecked[key] != true
 
