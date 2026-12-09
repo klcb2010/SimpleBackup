@@ -443,11 +443,13 @@ object BackupEngine {
             // Per-app data carries SELinux MLS categories (app_data_file:s0:c512,c768).
             // If they are gone (older builds ran restorecon), the app can never read
             // the files again - let installd rebuild the directory, then re-extract.
-            val dirLabel = Shell.run("ls -Zd '$target' 2>/dev/null").output
-            if (!dirLabel.contains(":c")) {
-                log("数据目录缺少 SELinux 分类，用 pm clear 重建后再写回数据")
-                Shell.run("pm clear '${entry.pkg}'", 300)
-            }
+            // restores are always written into a freshly rebuilt data directory:
+            // that is the only way to get the per-app SELinux categories back,
+            // otherwise the app cannot open its own files ("Permission denied").
+            log("重建数据目录（pm clear）以便拿到正确的 SELinux 标签")
+            val cleared = Shell.run("pm clear '${entry.pkg}'", 300)
+            log("pm clear：" + cleared.output.trim().take(80))
+            Shell.mkdirs(target)
             // never run restorecon here: it rewrites the per-app MLS categories
             // (app_data_file:s0) and the app itself then cannot read its files
             // stale caches from the current install can conflict with the restored data
