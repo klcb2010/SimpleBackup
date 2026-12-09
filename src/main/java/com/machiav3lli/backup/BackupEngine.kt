@@ -163,7 +163,9 @@ object BackupEngine {
         var cipher = CIPHER_NONE
         if (doData) {
             val dataDir = dataDirOf(app.pkg) ?: "/data/data/${app.pkg}"
-            log("数据目录：$dataDir（" + if (Shell.isDir(dataDir)) "存在" else "未检测到，仍尝试打包" + "）")
+            val found = Shell.isDir(dataDir)
+            log("数据目录：$dataDir（" + if (found) "存在" else "未检测到，仍尝试打包" + "）")
+            if (!found) log("su 探测：\n" + Shell.suProbe())
             run {
                 val sizeKb = Shell.sizeKb(dataDir)
                 val limitMb = Prefs.dataSizeLimitMb

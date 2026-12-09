@@ -21,10 +21,20 @@ object Shell {
     @Volatile
     private var rootCached: Boolean? = null
 
-    fun run(command: String, timeoutSeconds: Long = 600): Result = try {
-        val process = ProcessBuilder("su", "-c", command)
-            .redirectErrorStream(true)
-            .start()
+    /**
+     * Which way of calling su actually reaches /data/data on this ROM.
+     * Magisk sometimes needs the mount-master flag, other managers need an
+     * explicit SELinux context, so the first working form is cached.
+     */
+    @Volatile
+    private var suArgs: List<String>? = null
+
+    private fun exec(args: List<String>, command: String, timeoutSeconds: Long): Result = try {
+        val cmd = ArrayList<String>(args.size + 2)
+        cmd.add("su")
+        cmd.addAll(args)
+        cmd.add(command)
+        val process = ProcessBuilder(cmd).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().use { it.readText() }
         val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
         if (!finished) {
@@ -35,6 +45,47 @@ object Shell {
         }
     } catch (t: Throwable) {
         Result(-1, t.message ?: t.toString())
+    }
+
+    private fun candidates(): List<List<String>> = listOf(
+        listOf("-c"),
+        listOf("-mm", "-c"),
+        listOf("--mount-master", "-c"),
+        listOf("--context", "u:r:magisk:s0", "-c"),
+    )
+
+    @Synchronized
+    private fun suMode(): List<String> {
+        suArgs?.let { return it }
+        for (candidate in candidates()) {
+            val probe = exec(candidate, "ls /data/data 2>/dev/null | head -1", 25)
+            if (probe.output.trim().isNotEmpty()) {
+                suArgs = candidate
+                return candidate
+            }
+        }
+        val fallback = listOf("-c")
+        suArgs = fallback
+        return fallback
+    }
+
+    fun run(command: String, timeoutSeconds: Long = 600): Result =
+        exec(suMode(), command, timeoutSeconds)
+
+    /** Human readable report of every su form, for the backup log. */
+    fun suProbe(): String {
+        val report = StringBuilder()
+        for (candidate in candidates()) {
+            val probe = exec(
+                candidate,
+                "cat /proc/self/attr/current 2>/dev/null; ls /data/data 2>&1 | head -2",
+                25
+            )
+            report.append("su ").append(candidate.joinToString(" ")).append(" → ")
+                .append(probe.output.trim().replace("\n", " | "))
+                .append("\n")
+        }
+        return report.toString().trim()
     }
 
     fun rootAvailable(force: Boolean = false): Boolean {
