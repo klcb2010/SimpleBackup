@@ -759,6 +759,7 @@ fun AppRoot() {
                     apps = freezeApps,
                     frozen = frozenPkgs,
                     freeze = freezeMode == true,
+                    includeSystem = Prefs.includeSystem,
                     busy = progressTitle != null,
                     onBack = { freezeMode = null },
                     onApply = { list -> applyFreeze(list, freezeMode == true) }

@@ -50,14 +50,15 @@ fun FreezePage(
     apps: List<AppEntry>,
     frozen: Set<String>,
     freeze: Boolean,
+    includeSystem: Boolean,
     busy: Boolean,
     onBack: () -> Unit,
     onApply: (List<AppEntry>) -> Unit,
 ) {
     val checked = remember { mutableStateMapOf<String, Boolean>() }
     var askConfirm by remember { mutableStateOf(false) }
-    val candidates = remember(apps, frozen, freeze) {
-        if (freeze) apps.filter { it.pkg !in frozen }
+    val candidates = remember(apps, frozen, freeze, includeSystem) {
+        if (freeze) apps.filter { (includeSystem || !it.system) && it.pkg !in frozen }
         else apps.filter { it.pkg in frozen }
     }
     val selected = candidates.filter { checked[it.pkg] == true }
@@ -94,7 +95,9 @@ fun FreezePage(
 
         Text(
             text = if (freeze)
-                "冻结后应用会被禁用（pm disable-user），桌面图标消失，数据保留，随时可以解冻。标「系统」的请谨慎冻。"
+                if (!includeSystem)
+                    "只显示普通应用，冻结后会被禁用（pm disable-user），数据保留，随时可以解冻。"
+                else "冻结后应用会被禁用（pm disable-user），桌面图标消失，数据保留。标「系统」的请谨慎冻。"
             else "下面是当前已冻结的应用，解冻后会恢复成正常安装状态。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
