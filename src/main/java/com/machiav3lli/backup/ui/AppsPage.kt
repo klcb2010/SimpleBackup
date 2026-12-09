@@ -94,10 +94,6 @@ fun AppsPage(
     }
 
     // clears the ticks after a batch job finished
-    LaunchedEffect(resetKey) {
-        if (resetKey > 0) unchecked.clear()
-    }
-
     fun isChecked(key: String): Boolean = unchecked[key] != true
 
     fun setChecked(key: String, checked: Boolean) {
@@ -113,6 +109,13 @@ fun AppsPage(
             (toDevice && app.pkg !in localPkgs) || (toCloud && app.pkg !in cloudPkgs)
         }
     } else apps
+
+    LaunchedEffect(resetKey) {
+        // after a batch job start from an empty selection, never from "all"
+        if (resetKey <= 0) return@LaunchedEffect
+        if (restore) latestBackups.forEach { unchecked[it.dir] = true }
+        else baseApps.forEach { unchecked[it.pkg] = true }
+    }
 
     val filteredApps = baseApps.filter {
         query.isEmpty() ||

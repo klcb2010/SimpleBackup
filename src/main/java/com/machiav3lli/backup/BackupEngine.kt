@@ -440,6 +440,7 @@ object BackupEngine {
             Shell.run("am force-stop '${entry.pkg}'")
             val target = dataDirOf(entry.pkg) ?: "/data/data/${entry.pkg}"
             Shell.mkdirs(target)
+            Shell.run("restorecon -R '$target' 2>/dev/null")
             // stale caches from the current install can conflict with the restored data
             if (!Prefs.backupCache) {
                 Shell.run("rm -rf '$target/cache' '$target/code_cache' 2>/dev/null")
@@ -548,7 +549,12 @@ object BackupEngine {
             Shell.run("find '$target' -type d -exec chmod 771 {} + 2>/dev/null")
             Shell.run("find '$target' -type f -exec chmod 660 {} + 2>/dev/null")
             Shell.run("find '$target' \\( -name '*.so' -o -name '*.sh' \\) -exec chmod 755 {} + 2>/dev/null")
-            Shell.run("restorecon -R '$target' 2>/dev/null")
+            val selinux = Shell.run("restorecon -R '$target' 2>&1")
+            log("restorecon 退出码 ${selinux.code}" +
+                    if (selinux.output.trim().isNotEmpty()) "：" + selinux.output.trim().take(200) else "")
+            Shell.run("chmod 771 '$target' 2>/dev/null")
+            val sample = Shell.run("ls -ldZ '$target/databases' 2>/dev/null || ls -ldZ '$target'").output.trim()
+            log("目录属性：$sample")
             log("已还原特殊权限与 SELinux 上下文")
         }
     }
