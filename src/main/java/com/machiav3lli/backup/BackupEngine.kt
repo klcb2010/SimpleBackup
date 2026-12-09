@@ -472,7 +472,7 @@ object BackupEngine {
                 }
                 log("数据已还原")
                 if (Prefs.restorePermissions || Prefs.restoreSpecial) {
-                    fixDataPermissions(target, log)
+                    fixDataPermissions(target, entry.pkg, log)
                 }
                 if (Prefs.restoreSsaid && entry.hasSsaid) restoreSsaid(entry, log)
                 return Result.success(Unit)
@@ -502,7 +502,7 @@ object BackupEngine {
                 log("部分文件未能解包（tar 退出码 ${unpack.code}）：${unpack.output.lineSequence().firstOrNull()?.take(200)}")
             }
 
-            fixDataPermissions(target, log)
+            fixDataPermissions(target, entry.pkg, log)
             val files = Shell.run("find '$target' -type f 2>/dev/null | wc -l").output.trim()
             log("数据已还原（$files 个文件）")
 
@@ -520,16 +520,35 @@ object BackupEngine {
         return Regex("versionName=(\\S+)").find(out)?.groupValues?.get(1)
     }
 
-    /** chown / chmod / restorecon after writing app data. */
-    private fun fixDataPermissions(target: String, log: (String) -> Unit) {
+    /**
+     * chown / chmod / restorecon after writing app data. Without this the files
+     * are owned by root and the app itself gets "Permission denied" when it
+     * opens its own databases.
+     */
+    private fun fixDataPermissions(target: String, pkg: String, log: (String) -> Unit) {
         if (Prefs.restorePermissions) {
-            val owner = Shell.run("stat -c %u:%g '$target'").output.trim()
-            if (owner.contains(":")) Shell.run("chown -R $owner '$target'")
-            log("已还原运行权限")
+            // the shell output can carry NUL bytes on KernelSU, extract uid:gid
+            val stat = Shell.run("stat -c %u:%g '$target' 2>/dev/null").output
+            var owner = Regex("(\\d+):(\\d+)").find(stat)?.value
+            if (owner == null) {
+                val dump = Shell.run("dumpsys package '$pkg' 2>/dev/null | grep -m1 'userId='").output
+                owner = Regex("userId=(\\d+)").find(dump)
+                    ?.let { "${it.groupValues[1]}:${it.groupValues[1]}" }
+            }
+            if (owner != null) {
+                Shell.run("chown -R $owner '$target' 2>&1")
+                log("属主已还原：$owner")
+            } else {
+                log("无法确定应用 uid，跳过 chown")
+            }
         }
         if (Prefs.restoreSpecial) {
+            // directories and files were extracted by root, give them the usual
+            // app-data modes, then put the SELinux labels back
+            Shell.run("find '$target' -type d -exec chmod 771 {} + 2>/dev/null")
+            Shell.run("find '$target' -type f -exec chmod 660 {} + 2>/dev/null")
+            Shell.run("find '$target' \\( -name '*.so' -o -name '*.sh' \\) -exec chmod 755 {} + 2>/dev/null")
             Shell.run("restorecon -R '$target' 2>/dev/null")
-            Shell.run("chmod 771 '$target' 2>/dev/null")
             log("已还原特殊权限与 SELinux 上下文")
         }
     }
