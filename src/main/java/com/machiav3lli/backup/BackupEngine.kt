@@ -341,9 +341,9 @@ object BackupEngine {
             // Re-installing the very same version would move /data/app to a new
             // random directory; apps that remember their install path (B站 tribe,
             // split loaders, ...) then crash right after the data restore.
-            val installedVc = installedVersionCode(entry.pkg)
-            if (installedVc != null && installedVc == entry.versionCode) {
-                log("已安装同版本（${entry.versionCode}），跳过安装，只还原数据")
+            val installedName = installedVersionName(entry.pkg)
+            if (installedName != null && installedName == entry.versionName) {
+                log("已安装同版本（${entry.versionName}），跳过安装，只还原数据")
             } else {
             if (doApk && entry.hasApk) {
                 log("安装 APK")
@@ -509,10 +509,10 @@ object BackupEngine {
         return Result.success(Unit)
     }
 
-    /** versionCode of the currently installed app, null when not installed. */
-    private fun installedVersionCode(pkg: String): Long? {
-        val out = Shell.run("dumpsys package '$pkg' 2>/dev/null | grep -m1 versionCode=").output
-        return Regex("versionCode=(\\d+)").find(out)?.groupValues?.get(1)?.toLongOrNull()
+    /** versionName of the currently installed app, null when not installed. */
+    private fun installedVersionName(pkg: String): String? {
+        val out = Shell.run("dumpsys package '$pkg' 2>/dev/null | grep -m1 versionName=").output
+        return Regex("versionName=(\\S+)").find(out)?.groupValues?.get(1)
     }
 
     /** chown / chmod / restorecon after writing app data. */
