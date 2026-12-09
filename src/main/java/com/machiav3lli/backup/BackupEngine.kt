@@ -494,7 +494,12 @@ object BackupEngine {
             )
             decrypted?.delete()
             if (!unpack.ok || unpack.output.contains("Error", true)) {
-                return Result.failure(Exception("数据解包失败：${unpack.output.take(200)}"))
+                val recovered = Shell.run("find '$target' -type f 2>/dev/null | wc -l")
+                    .output.trim().toIntOrNull() ?: 0
+                if (recovered <= 0) {
+                    return Result.failure(Exception("数据解包失败：${unpack.output.take(300)}"))
+                }
+                log("部分文件未能解包（tar 退出码 ${unpack.code}）：${unpack.output.lineSequence().firstOrNull()?.take(200)}")
             }
 
             fixDataPermissions(target, log)
@@ -532,8 +537,8 @@ object BackupEngine {
     /** Real path of the app data directory, null when the app has none. */
     private fun dataDirOf(pkg: String): String? {
         val candidates = listOf(
-            "/data/data/$pkg",
             "/data/user/0/$pkg",
+            "/data/data/$pkg",
             "/data/user_de/0/$pkg",
         )
         candidates.firstOrNull { Shell.isDir(it) }?.let { return it }
