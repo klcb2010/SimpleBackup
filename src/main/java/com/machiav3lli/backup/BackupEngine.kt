@@ -440,7 +440,16 @@ object BackupEngine {
             Shell.run("am force-stop '${entry.pkg}'")
             val target = dataDirOf(entry.pkg) ?: "/data/data/${entry.pkg}"
             Shell.mkdirs(target)
-            Shell.run("restorecon -R '$target' 2>/dev/null")
+            // Per-app data carries SELinux MLS categories (app_data_file:s0:c512,c768).
+            // If they are gone (older builds ran restorecon), the app can never read
+            // the files again - let installd rebuild the directory, then re-extract.
+            val dirLabel = Shell.run("ls -Zd '$target' 2>/dev/null").output
+            if (!dirLabel.contains(":c")) {
+                log("数据目录缺少 SELinux 分类，用 pm clear 重建后再写回数据")
+                Shell.run("pm clear '${entry.pkg}'", 300)
+            }
+            // never run restorecon here: it rewrites the per-app MLS categories
+            // (app_data_file:s0) and the app itself then cannot read its files
             // stale caches from the current install can conflict with the restored data
             if (!Prefs.backupCache) {
                 Shell.run("rm -rf '$target/cache' '$target/code_cache' 2>/dev/null")
@@ -549,11 +558,9 @@ object BackupEngine {
             Shell.run("find '$target' -type d -exec chmod 771 {} + 2>/dev/null")
             Shell.run("find '$target' -type f -exec chmod 660 {} + 2>/dev/null")
             Shell.run("find '$target' \\( -name '*.so' -o -name '*.sh' \\) -exec chmod 755 {} + 2>/dev/null")
-            val selinux = Shell.run("restorecon -R '$target' 2>&1")
-            log("restorecon 退出码 ${selinux.code}" +
-                    if (selinux.output.trim().isNotEmpty()) "：" + selinux.output.trim().take(200) else "")
-            Shell.run("chmod 771 '$target' 2>/dev/null")
-            val sample = Shell.run("ls -ldZ '$target/databases' 2>/dev/null || ls -ldZ '$target'").output.trim()
+            // labels of extracted files are inherited from the target directory,
+            // restoring them with restorecon would drop the MLS categories
+            val sample = Shell.run("ls -ldZ '$target' 2>/dev/null").output.trim()
             log("目录属性：$sample")
             log("已还原特殊权限与 SELinux 上下文")
         }
