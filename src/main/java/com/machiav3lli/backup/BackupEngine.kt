@@ -430,6 +430,10 @@ object BackupEngine {
             Shell.run("am force-stop '${entry.pkg}'")
             val target = dataDirOf(entry.pkg) ?: "/data/data/${entry.pkg}"
             Shell.mkdirs(target)
+            // stale caches from the current install can conflict with the restored data
+            if (!Prefs.backupCache) {
+                Shell.run("rm -rf '$target/cache' '$target/code_cache' 2>/dev/null")
+            }
 
             var workFile = "${entry.dir}/${entry.dataFile}"
             var decrypted: File? = null
@@ -484,7 +488,8 @@ object BackupEngine {
             }
 
             fixDataPermissions(target, log)
-            log("数据已还原")
+            val files = Shell.run("find '$target' -type f 2>/dev/null | wc -l").output.trim()
+            log("数据已还原（$files 个文件）")
 
             if (Prefs.restoreSsaid && entry.hasSsaid) {
                 restoreSsaid(entry, log)
