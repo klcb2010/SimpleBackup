@@ -450,6 +450,11 @@ object BackupEngine {
             val cleared = Shell.run("pm clear '${entry.pkg}'", 300)
             log("pm clear：" + cleared.output.trim().take(80))
             Shell.mkdirs(target)
+            // remember the owner of the freshly rebuilt directory: installd sets
+            // the real app uid (also for cloned apps), while tar would rewrite it
+            val ownerBefore = Regex("(\\d+):(\\d+)")
+                .find(Shell.run("stat -c %u:%g '$target' 2>/dev/null").output)?.value
+            log("应用 uid：" + (ownerBefore ?: "未知"))
             // never run restorecon here: it rewrites the per-app MLS categories
             // (app_data_file:s0) and the app itself then cannot read its files
             // stale caches from the current install can conflict with the restored data
@@ -484,7 +489,7 @@ object BackupEngine {
                 }
                 log("数据已还原")
                 if (Prefs.restorePermissions || Prefs.restoreSpecial) {
-                    fixDataPermissions(target, entry.pkg, log)
+                    fixDataPermissions(target, entry.pkg, ownerBefore, log)
                 }
                 if (Prefs.restoreSsaid && entry.hasSsaid) restoreSsaid(entry, log)
                 return Result.success(Unit)
@@ -514,7 +519,7 @@ object BackupEngine {
                 log("部分文件未能解包（tar 退出码 ${unpack.code}）：${unpack.output.lineSequence().firstOrNull()?.take(200)}")
             }
 
-            fixDataPermissions(target, entry.pkg, log)
+            fixDataPermissions(target, entry.pkg, ownerBefore, log)
             val files = Shell.run("find '$target' -type f 2>/dev/null | wc -l").output.trim()
             log("数据已还原（$files 个文件）")
 
@@ -537,15 +542,25 @@ object BackupEngine {
      * are owned by root and the app itself gets "Permission denied" when it
      * opens its own databases.
      */
-    private fun fixDataPermissions(target: String, pkg: String, log: (String) -> Unit) {
+    private fun fixDataPermissions(
+        target: String,
+        pkg: String,
+        knownOwner: String?,
+        log: (String) -> Unit,
+    ) {
         if (Prefs.restorePermissions) {
-            // the shell output can carry NUL bytes on KernelSU, extract uid:gid
-            val stat = Shell.run("stat -c %u:%g '$target' 2>/dev/null").output
-            var owner = Regex("(\\d+):(\\d+)").find(stat)?.value
+            // the package manager knows the real uid (also for cloned apps),
+            // prefer it over whatever the directory currently claims
+            val dump = Shell.run("dumpsys package '$pkg' 2>/dev/null | grep -m1 'userId='").output
+            val dumpOwner = Regex("userId=(\\d+)").find(dump)
+                ?.let { "${it.groupValues[1]}:${it.groupValues[1]}" }
+            var owner = dumpOwner ?: knownOwner
             if (owner == null) {
-                val dump = Shell.run("dumpsys package '$pkg' 2>/dev/null | grep -m1 'userId='").output
-                owner = Regex("userId=(\\d+)").find(dump)
-                    ?.let { "${it.groupValues[1]}:${it.groupValues[1]}" }
+                val stat = Shell.run("stat -c %u:%g '$target' 2>/dev/null").output
+                owner = Regex("(\\d+):(\\d+)").find(stat)?.value
+            }
+            if (dumpOwner != null && knownOwner != null && dumpOwner != knownOwner) {
+                log("目录属主 $knownOwner 与系统记录 $dumpOwner 不一致，采用系统记录")
             }
             if (owner != null) {
                 Shell.run("chown -R $owner '$target' 2>&1")
