@@ -393,20 +393,30 @@ fun AppRoot() {
 
     fun deleteEntry(entry: BackupEngine.Entry) {
         runTask("删除备份 ${entry.label}") { log, tick ->
+            var ok = false
             if (entry.remote) {
                 val target = CloudFactory.current()
                 if (target == null) {
                     log("失败：云端未配置")
                 } else if (target.delete(entry.dir)) {
+                    CloudCatalog.removeFromIndex(target, listOf(entry.dir), log)
                     log("已删除云端 ${entry.dir}")
+                    ok = true
                 } else {
                     log("删除失败：${entry.dir}")
                 }
             } else {
-                if (BackupEngine.delete(entry)) log("已删除 ${entry.dir}")
-                else log("删除失败：${entry.dir}")
+                ok = BackupEngine.delete(entry)
+                if (ok) log("已删除 ${entry.dir}") else log("删除失败：${entry.dir}")
             }
             tick(1, 1, "完成")
+            withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    context,
+                    if (ok) "已删除「${entry.label}」的备份" else "删除失败，原因见日志",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
@@ -431,9 +441,21 @@ fun AppRoot() {
             }
             if (removed.isNotEmpty()) {
                 cloudBackups = cloudBackups.filter { it.dir !in removed }
+                CloudFactory.current()?.let { CloudCatalog.removeFromIndex(it, removed, log) }
             }
             log("完成：删除 $ok / ${list.size}")
             tick(list.size, list.size, "完成")
+            withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    context,
+                    when {
+                        ok == list.size -> "已删除 $ok 份备份"
+                        ok == 0 -> "删除失败，原因见日志"
+                        else -> "已删除 $ok 份，${list.size - ok} 份失败（见日志）"
+                    },
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 

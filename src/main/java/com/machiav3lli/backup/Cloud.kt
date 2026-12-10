@@ -147,7 +147,13 @@ class WebDavTarget(
     }
 
     override fun delete(remoteRelative: String): Boolean {
-        val request = newRequest("DELETE", remoteRelative, null)
+        val path = remoteRelative.trim('/')
+        // a backup is a folder and most WebDAV servers refuse to remove a
+        // non-empty collection (409/412), so walk the children first
+        for (node in runCatching { list(path) }.getOrDefault(emptyList())) {
+            if (!delete("$path/${node.name}")) return false
+        }
+        val request = newRequest("DELETE", path, null)
         val response = runCatching { client.newCall(request).execute() }.getOrNull()
             ?: return false
         return response.use { it.code in listOf(200, 202, 204, 404) }
@@ -274,13 +280,21 @@ class SmbTarget(
         SmbFile(url(remoteRelative), context).inputStream.use { it.readBytes() }
     }.getOrNull()
 
-    override fun delete(remoteRelative: String): Boolean = runCatching {
-        val file = SmbFile(url(remoteRelative), context)
-        if (file.exists()) {
-            file.delete()
-        }
-        true
-    }.getOrDefault(false)
+    override fun delete(remoteRelative: String): Boolean {
+        val path = remoteRelative.trim('/')
+        return runCatching {
+            val file = SmbFile(url(path), context)
+            if (file.exists()) {
+                if (file.isDirectory) {
+                    for (child in file.listFiles()) {
+                        if (!delete("$path/${child.name.trimEnd('/')}")) return@runCatching false
+                    }
+                }
+                file.delete()
+            }
+            true
+        }.getOrDefault(false)
+    }
 
     override fun upload(remoteRelative: String, data: ByteArray) {
         val parent = remoteRelative.trim('/').substringBeforeLast('/', "")
@@ -609,6 +623,31 @@ object CloudCatalog {
             hasPerms = json.optBoolean("perms"),
             remote = true,
         )
+    }
+
+    /**
+     * Drops deleted backups from index.json. load() trusts the index, so without
+     * this a deleted backup would show up again after the next start.
+     */
+    fun removeFromIndex(target: CloudTarget, dirs: Collection<String>, log: (String) -> Unit) {
+        if (dirs.isEmpty()) return
+        val folder = folder()
+        val raw = runCatching { target.read("$folder/$INDEX_NAME") }.getOrNull() ?: return
+        val array = runCatching { JSONArray(String(raw)) }.getOrNull() ?: return
+        val kept = JSONArray()
+        var removed = 0
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            if (obj.optString("remoteDir") in dirs) {
+                removed++
+            } else {
+                kept.put(obj)
+            }
+        }
+        if (removed == 0) return
+        runCatching { target.upload("$folder/$INDEX_NAME", kept.toString().toByteArray()) }
+            .onSuccess { log("云端索引已更新（移除 $removed 条）") }
+            .onFailure { log("云端索引更新失败：${it.message}") }
     }
 
     /** Index content uploaded next to the backups on every sync. */
