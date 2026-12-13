@@ -119,11 +119,10 @@ fun AppsPage(
         else baseApps.forEach { unchecked[it.pkg] = true }
     }
 
-    // "最近更新": only the apps whose package changed during the last week,
-    // newest first, so a user can back up right after an update
-    val recentCut = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
+    // "最近更新": sort everything by update time, newest first, so the apps
+    // updated just now are at the top and can be picked first
     val visibleApps = if (recentOnly)
-        baseApps.filter { it.updatedAt >= recentCut }.sortedByDescending { it.updatedAt }
+        baseApps.sortedByDescending { it.updatedAt }
     else baseApps
 
     val filteredApps = visibleApps.filter {
@@ -288,8 +287,7 @@ fun AppsPage(
                 if (filteredApps.isEmpty()) {
                     item {
                         Text(
-                            text = if (recentOnly) "最近 7 天没有更新过的程序。"
-                            else if (pendingOnly) "所选位置都已备份齐全，没有待备份的应用。"
+                            text = if (pendingOnly) "所选位置都已备份齐全，没有待备份的应用。"
                             else "没有应用（可能还没给 root，或过滤掉了系统应用）。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
