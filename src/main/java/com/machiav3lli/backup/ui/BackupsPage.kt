@@ -20,6 +20,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -29,10 +30,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +72,12 @@ fun BackupsPage(
     val unchecked = remember { mutableStateMapOf<String, Boolean>() }
     val selected = entries.filter { unchecked[it.dir] != true }
 
+    var query by remember { mutableStateOf("") }
+    val visible = entries.filter {
+        query.isEmpty() ||
+                it.label.contains(query, true) || it.pkg.contains(query, true)
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -90,35 +99,56 @@ fun BackupsPage(
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = if (selectable) "已选 ${selected.size} / ${entries.size}"
-                    else "共 ${entries.size} 份",
+                    text = if (selectable) "已选 ${selected.size} / ${visible.size}"
+                    else "共 ${visible.size} 份",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             if (selectable && entries.isNotEmpty()) {
-                TextButton(onClick = { unchecked.clear() }) {
+                TextButton(onClick = {
+                    visible.forEach { unchecked.remove(it.dir) }
+                }) {
                     Text("全选", style = MaterialTheme.typography.labelMedium)
                 }
                 TextButton(onClick = {
-                    entries.forEach {
+                    visible.forEach {
                         if (unchecked[it.dir] != true) unchecked[it.dir] = true else unchecked.remove(it.dir)
                     }
                 }) { Text("反选", style = MaterialTheme.typography.labelMedium) }
             }
         }
 
-        LazyColumn(
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            label = { Text("搜索应用名或包名") },
+            singleLine = true,
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Filled.Clear, contentDescription = "清空")
+                    }
+                }
+            },
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (entries.isEmpty()) {
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        )
+
+        key(query) {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+            if (visible.isEmpty()) {
                 item {
                     Text(
-                        text = when {
+                        text = if (entries.isNotEmpty()) "没有匹配「$query」的备份。"
+                        else when {
                             restoreMode -> "所有程序都已安装，无需还原。"
                             title != null -> "没有应用已卸载的备份。"
                             remote -> "云端还没有有效的备份。"
@@ -129,7 +159,7 @@ fun BackupsPage(
                     )
                 }
             }
-            items(entries, key = { it.dir }) { entry ->
+            items(visible, key = { it.dir }) { entry ->
                 val isChecked = unchecked[entry.dir] != true
                 Card(
                     modifier = Modifier
@@ -216,6 +246,7 @@ fun BackupsPage(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
