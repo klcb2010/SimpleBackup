@@ -444,7 +444,24 @@ object BackupEngine {
                     Shell.run("rm -rf '$stage'")
                     log(output.take(600))
                     if (!installed) {
-                        return Result.failure(Exception("APK 安装失败：${output.take(200)}"))
+                        val alreadyInstalled = Shell.run("pm path '${entry.pkg}' 2>/dev/null")
+                            .output.contains("package:")
+                        if (alreadyInstalled) {
+                            // e.g. a 32-bit APK on a 64-bit-only system: the
+                            // installed build stays, only the data is restored
+                            log("APK 安装失败，但该应用已安装：继续还原数据")
+                        } else {
+                            val hint = when {
+                                output.contains("NO_MATCHING_ABIS") || output.contains("res=-113") ->
+                                    "这份备份的 APK 与新系统的 CPU 架构不兼容（常见于 32 位 APK 装到只支持 64 位的系统）。" +
+                                            "请先在应用商店安装该应用，再用「选择程序还原」只勾「数据」还原。"
+                                output.contains("VERSION_DOWNGRADE") ->
+                                    "备份的版本比已安装的版本旧，系统不允许降级安装。"
+                                else -> ""
+                            }
+                            if (hint.isNotEmpty()) log("提示：" + hint)
+                            return Result.failure(Exception("APK 安装失败：${output.take(200)}"))
+                        }
                     }
                 }
             }
