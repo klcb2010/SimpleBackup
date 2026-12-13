@@ -30,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -119,10 +120,11 @@ fun AppsPage(
         else baseApps.forEach { unchecked[it.pkg] = true }
     }
 
-    // "最近更新": sort everything by update time, newest first, so the apps
-    // updated just now are at the top and can be picked first
+    // "最近更新": only the apps whose package changed during the last three
+    // days, newest first - right after an update those are the ones to back up
+    val recentCut = System.currentTimeMillis() - 3L * 24 * 60 * 60 * 1000
     val visibleApps = if (recentOnly)
-        baseApps.sortedByDescending { it.updatedAt }
+        baseApps.filter { it.updatedAt >= recentCut }.sortedByDescending { it.updatedAt }
     else baseApps
 
     val filteredApps = visibleApps.filter {
@@ -252,12 +254,13 @@ fun AppsPage(
                 .padding(horizontal = 16.dp)
         )
 
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-        ) {
+        key(recentOnly) {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+            ) {
             if (restore) {
                 if (filteredBackups.isEmpty()) {
                     item {
@@ -287,7 +290,8 @@ fun AppsPage(
                 if (filteredApps.isEmpty()) {
                     item {
                         Text(
-                            text = if (pendingOnly) "所选位置都已备份齐全，没有待备份的应用。"
+                            text = if (recentOnly) "最近 3 天没有更新过的程序。"
+                            else if (pendingOnly) "所选位置都已备份齐全，没有待备份的应用。"
                             else "没有应用（可能还没给 root，或过滤掉了系统应用）。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -295,17 +299,18 @@ fun AppsPage(
                         )
                     }
                 }
-                items(filteredApps, key = { it.pkg }) { app ->
-                    SelectRow(
-                        title = app.label,
-                        subtitle = app.pkg + " · " + app.versionName +
-                                if (app.updatedAt > 0)
-                                    " · " + java.text.SimpleDateFormat("MM-dd", java.util.Locale.getDefault())
-                                        .format(java.util.Date(app.updatedAt))
-                                else "",
-                        checked = isChecked(app.pkg),
-                        onToggle = { setChecked(app.pkg, it) }
-                    )
+                    items(filteredApps, key = { it.pkg }) { app ->
+                        SelectRow(
+                            title = app.label,
+                            subtitle = app.pkg + " · " + app.versionName +
+                                    if (app.updatedAt > 0)
+                                        " · " + java.text.SimpleDateFormat("MM-dd", java.util.Locale.getDefault())
+                                            .format(java.util.Date(app.updatedAt))
+                                    else "",
+                            checked = isChecked(app.pkg),
+                            onToggle = { setChecked(app.pkg, it) }
+                        )
+                    }
                 }
             }
         }
