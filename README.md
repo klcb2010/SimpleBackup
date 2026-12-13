@@ -70,6 +70,7 @@
 - 还原 SSAID 的应用，需要重启设备才生效。
 - 还原数据前会先 `pm clear` 重建数据目录（保证 SELinux 标签带 per-app 分类），再写回备份内容。
 - 还原数据前会先校验备份里的数据包，空包/损坏会直接报「只能还原程序」，不会静默跳过。
+- 备份时自动排除运行期状态文件（`lock`、`.parentlock`、`compatibility.ini`），还原后也会把目标目录里残留的这几个文件删掉。这类文件会让引擎以为「上一实例还在跑」或「profile 是别的版本」，典型症状是 Firefox 还原后每次启动都崩 `GeckoRuntime is shutting down`。
 
 ---
 
