@@ -12,6 +12,8 @@ data class AppEntry(
     val versionCode: Long,
     val system: Boolean,
     val installed: Boolean = true,
+    /** when the installed package was last updated (0 when unknown) */
+    val updatedAt: Long = 0L,
 )
 
 object Apps {
@@ -33,6 +35,7 @@ object Apps {
                 versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
                     info.longVersionCode else info.versionCode.toLong(),
                 system = system,
+                updatedAt = info.lastUpdateTime,
             )
         }.sortedBy { it.label.lowercase() }
     }

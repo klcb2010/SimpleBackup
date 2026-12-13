@@ -103,6 +103,8 @@ fun AppsPage(
     val localPkgs = remember(backups) { backups.map { it.pkg }.toSet() }
     val cloudPkgs = remember(cloudBackups) { cloudBackups.map { it.pkg }.toSet() }
 
+    var recentOnly by remember { mutableStateOf(false) }
+
     // apps missing a backup in any of the destinations currently selected above
     val baseApps = if (pendingOnly) {
         apps.filter { app ->
@@ -117,7 +119,14 @@ fun AppsPage(
         else baseApps.forEach { unchecked[it.pkg] = true }
     }
 
-    val filteredApps = baseApps.filter {
+    // "最近更新": only the apps whose package changed during the last week,
+    // newest first, so a user can back up right after an update
+    val recentCut = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
+    val visibleApps = if (recentOnly)
+        baseApps.filter { it.updatedAt >= recentCut }.sortedByDescending { it.updatedAt }
+    else baseApps
+
+    val filteredApps = visibleApps.filter {
         query.isEmpty() ||
                 it.label.contains(query, true) || it.pkg.contains(query, true)
     }
@@ -126,9 +135,9 @@ fun AppsPage(
                 it.label.contains(query, true) || it.pkg.contains(query, true)
     }
 
-    val selectedApps = baseApps.filter { isChecked(it.pkg) }
+    val selectedApps = visibleApps.filter { isChecked(it.pkg) }
     val selectedBackups = latestBackups.filter { isChecked(it.dir) }
-    val total = if (restore) latestBackups.size else baseApps.size
+    val total = if (restore) latestBackups.size else visibleApps.size
     val selectedCount = if (restore) selectedBackups.size else selectedApps.size
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -157,7 +166,10 @@ fun AppsPage(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            TextButton(onClick = { unchecked.clear() }) {
+            TextButton(onClick = {
+                if (restore) unchecked.clear()
+                else visibleApps.forEach { unchecked.remove(it.pkg) }
+            }) {
                 Text("全选", style = MaterialTheme.typography.labelMedium)
             }
             TextButton(onClick = {
@@ -167,7 +179,7 @@ fun AppsPage(
                         if (isChecked(it.dir)) unchecked[it.dir] = true else unchecked.remove(it.dir)
                     }
                 } else {
-                    baseApps.forEach {
+                    visibleApps.forEach {
                         if (isChecked(it.pkg)) unchecked[it.pkg] = true else unchecked.remove(it.pkg)
                     }
                 }
@@ -276,7 +288,8 @@ fun AppsPage(
                 if (filteredApps.isEmpty()) {
                     item {
                         Text(
-                            text = if (pendingOnly) "所选位置都已备份齐全，没有待备份的应用。"
+                            text = if (recentOnly) "最近 7 天没有更新过的程序。"
+                            else if (pendingOnly) "所选位置都已备份齐全，没有待备份的应用。"
                             else "没有应用（可能还没给 root，或过滤掉了系统应用）。",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -287,7 +300,11 @@ fun AppsPage(
                 items(filteredApps, key = { it.pkg }) { app ->
                     SelectRow(
                         title = app.label,
-                        subtitle = app.pkg + " · " + app.versionName,
+                        subtitle = app.pkg + " · " + app.versionName +
+                                if (app.updatedAt > 0)
+                                    " · " + java.text.SimpleDateFormat("MM-dd", java.util.Locale.getDefault())
+                                        .format(java.util.Date(app.updatedAt))
+                                else "",
                         checked = isChecked(app.pkg),
                         onToggle = { setChecked(app.pkg, it) }
                     )
@@ -309,6 +326,9 @@ fun AppsPage(
             )
             SourceButton("程序", doApk) { doApk = !doApk }
             SourceButton("数据", doData) { doData = !doData }
+            if (!restore) {
+                SourceButton("最近更新", recentOnly) { recentOnly = !recentOnly }
+            }
             if (!doApk && !doData) {
                 Text(
                     text = "至少选一项",
