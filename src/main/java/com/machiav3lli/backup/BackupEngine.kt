@@ -460,6 +460,10 @@ object BackupEngine {
                                 else -> ""
                             }
                             if (hint.isNotEmpty()) log("提示：" + hint)
+                            log(
+                                if (Prefs.skipInstallFailure) "已跳过这个应用（安装失败），继续下一个"
+                                else "已停止：设置里关闭了「安装失败自动跳过」"
+                            )
                             return Result.failure(Exception("APK 安装失败：${output.take(200)}"))
                         }
                     }

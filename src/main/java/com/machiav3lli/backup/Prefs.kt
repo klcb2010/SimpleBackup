@@ -88,6 +88,11 @@ object Prefs {
         get() = sp.getBoolean(KEY_RESTORE_SPECIAL, true)
         set(value) = sp.edit().putBoolean(KEY_RESTORE_SPECIAL, value).apply()
 
+    /** skip an app whose APK cannot be installed and carry on with the next */
+    var skipInstallFailure: Boolean
+        get() = sp.getBoolean(KEY_SKIP_INSTALL_FAIL, true)
+        set(value) = sp.edit().putBoolean(KEY_SKIP_INSTALL_FAIL, value).apply()
+
     var restoreSsaid: Boolean
         get() = sp.getBoolean(KEY_RESTORE_SSAID, false)
         set(value) = sp.edit().putBoolean(KEY_RESTORE_SSAID, value).apply()
@@ -204,6 +209,7 @@ object Prefs {
     private const val KEY_DATA_LIMIT = "backup.datalimit"
     private const val KEY_BACKUP_CACHE = "backup.cache"
     private const val KEY_ALLOW_DOWNGRADE = "restore.downgrade"
+    private const val KEY_SKIP_INSTALL_FAIL = "restore.skipInstallFailure"
     private const val KEY_LOG_RETENTION = "log.retention"
     private const val KEY_CLOUD_TYPE = "cloud.type"
     private const val KEY_CLOUD_FOLDER = "cloud.folder"

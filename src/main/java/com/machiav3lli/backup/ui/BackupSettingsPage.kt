@@ -43,6 +43,7 @@ fun BackupSettingsPage(onBack: () -> Unit) {
     var level by remember { mutableStateOf(Prefs.compressionLevel) }
     var perms by remember { mutableStateOf(Prefs.restorePermissions) }
     var special by remember { mutableStateOf(Prefs.restoreSpecial) }
+    var skipFail by remember { mutableStateOf(Prefs.skipInstallFailure) }
     var ssaid by remember { mutableStateOf(Prefs.restoreSsaid) }
     var limit by remember { mutableStateOf(Prefs.dataSizeLimitMb) }
     var cache by remember { mutableStateOf(Prefs.backupCache) }
@@ -231,6 +232,14 @@ fun BackupSettingsPage(onBack: () -> Unit) {
                     ) {
                         downgrade = it
                         Prefs.allowDowngrade = it
+                    }
+                    SwitchRow(
+                        "安装失败自动跳过",
+                        "APK 装不上（如 32 位应用装在 64 位系统）时跳过这个应用，继续还原下一个",
+                        skipFail
+                    ) {
+                        skipFail = it
+                        Prefs.skipInstallFailure = it
                     }
                 }
             }

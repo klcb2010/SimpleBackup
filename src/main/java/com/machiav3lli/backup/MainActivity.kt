@@ -383,8 +383,16 @@ fun AppRoot() {
                     item = fetched
                 }
                 val result = BackupEngine.restore(item, apk, data, log)
-                if (result.isSuccess) ok++
-                else log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
+                if (result.isSuccess) {
+                    ok++
+                } else {
+                    log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
+                    if (!Prefs.skipInstallFailure) {
+                        log("已中止：设置里关闭了「安装失败自动跳过」")
+                        if (original.remote) runCatching { File(item.dir).deleteRecursively() }
+                        break
+                    }
+                }
                 if (original.remote) {
                     // the downloaded copy is only needed while restoring this app
                     runCatching { File(item.dir).deleteRecursively() }
@@ -392,6 +400,14 @@ fun AppRoot() {
             }
             log("完成：成功 $ok / ${entries.size}")
             tick(entries.size, entries.size, "完成")
+            withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    context,
+                    if (ok == entries.size) "还原完成：$ok / ${entries.size}"
+                    else "还原完成：成功 $ok，失败 ${entries.size - ok}（原因见日志）",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
