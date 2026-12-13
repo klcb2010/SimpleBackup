@@ -385,6 +385,10 @@ fun AppRoot() {
                 val result = BackupEngine.restore(item, apk, data, log)
                 if (result.isSuccess) ok++
                 else log("  失败：" + (result.exceptionOrNull()?.message ?: ""))
+                if (original.remote) {
+                    // the downloaded copy is only needed while restoring this app
+                    runCatching { File(item.dir).deleteRecursively() }
+                }
             }
             log("完成：成功 $ok / ${entries.size}")
             tick(entries.size, entries.size, "完成")
@@ -874,6 +878,7 @@ fun AppRoot() {
                                 item, Prefs.backupApk, Prefs.backupData, log
                             )
                             result.exceptionOrNull()?.let { log("失败：" + (it.message ?: "")) }
+                            if (entry.remote) runCatching { File(item.dir).deleteRecursively() }
                         }
                     },
                     onDeleteOne = { entry -> deleteEntry(entry) },

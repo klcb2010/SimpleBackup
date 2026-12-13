@@ -39,6 +39,12 @@ interface CloudTarget {
 
     /** Deletes a remote file or directory (best effort). */
     fun delete(remoteRelative: String): Boolean
+
+    /**
+     * Streams a remote file into a local file. Backups can be hundreds of
+     * megabytes, so they must never be pulled through a ByteArray.
+     */
+    fun download(remoteRelative: String, dest: File): Boolean
 }
 
 data class CloudNode(val name: String, val isDir: Boolean)
@@ -143,6 +149,21 @@ class WebDavTarget(
             ?: return null
         return response.use {
             if (it.code in listOf(200, 206)) it.body?.bytes() else null
+        }
+    }
+
+    override fun download(remoteRelative: String, dest: File): Boolean {
+        val request = newRequest("GET", remoteRelative, null)
+        val response = runCatching { client.newCall(request).execute() }.getOrNull()
+            ?: return false
+        return response.use { res ->
+            if (res.code !in listOf(200, 206)) return@use false
+            val body = res.body ?: return@use false
+            dest.parentFile?.mkdirs()
+            runCatching {
+                dest.outputStream().use { out -> body.byteStream().copyTo(out, 256 * 1024) }
+                true
+            }.getOrDefault(false)
         }
     }
 
@@ -279,6 +300,14 @@ class SmbTarget(
     override fun read(remoteRelative: String): ByteArray? = runCatching {
         SmbFile(url(remoteRelative), context).inputStream.use { it.readBytes() }
     }.getOrNull()
+
+    override fun download(remoteRelative: String, dest: File): Boolean = runCatching {
+        dest.parentFile?.mkdirs()
+        SmbFile(url(remoteRelative), context).inputStream.use { input ->
+            dest.outputStream().use { output -> input.copyTo(output, 256 * 1024) }
+        }
+        true
+    }.getOrDefault(false)
 
     override fun delete(remoteRelative: String): Boolean {
         val path = remoteRelative.trim('/')
@@ -692,9 +721,13 @@ object CloudRestore {
         save("info.json", infoBytes)
         if (entry.hasData) {
             log("下载 ${entry.dataFile}")
-            val dataBytes = target.read("${entry.dir}/${entry.dataFile}")
-            if (dataBytes == null) failed = true
-            save(entry.dataFile, dataBytes)
+            val dest = File(root, entry.dataFile)
+            if (!target.download("${entry.dir}/${entry.dataFile}", dest)) {
+                failed = true
+                log("下载失败：${entry.dataFile}")
+            } else {
+                log("已下载 ${entry.dataFile}（${dest.length() / 1024 / 1024} MB）")
+            }
         }
         for (extra in listOf("ssaid.txt", "perms.txt")) {
             val bytes = target.read("${entry.dir}/$extra")
@@ -706,7 +739,10 @@ object CloudRestore {
             for (node in nodes) {
                 if (node.isDir) continue
                 log("下载 apk/${node.name}")
-                save("apk/${node.name}", target.read("${entry.dir}/apk/${node.name}"))
+                if (!target.download("${entry.dir}/apk/${node.name}", File(root, "apk/${node.name}"))) {
+                    failed = true
+                    log("下载失败：apk/${node.name}")
+                }
             }
         }
         if (!File(root, "info.json").exists()) {
