@@ -387,9 +387,11 @@ object BackupEngine {
                         (if (savedAbis.isEmpty()) "无" else savedAbis.joinToString("/"))
             )
             if (savedAbis.isNotEmpty() && deviceAbis.none { it in savedAbis }) {
+                // e.g. a 32-bit apk on a device that only advertises arm64: pm
+                // would reject it, the install below passes the abi explicitly
                 log(
-                    "警告：备份的 ABI（${savedAbis.joinToString("/")}）与本机（${deviceAbis.joinToString("/")}）没有交集，" +
-                            "安装多半会报 NO_MATCHING_ABIS；这份备份只能还原数据"
+                    "这份备份是 ${savedAbis.joinToString("/")} 包（本机 ${deviceAbis.joinToString("/")}），" +
+                            "安装时会显式指定该 ABI"
                 )
             }
 
