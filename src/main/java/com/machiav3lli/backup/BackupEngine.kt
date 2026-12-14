@@ -176,6 +176,13 @@ object BackupEngine {
         var dataFile = DATA_FILE
         var cipher = CIPHER_NONE
         if (doData) {
+            if (Prefs.stopBeforeBackup) {
+                // a running app keeps writing (sqlite wal, firefox profile locks):
+                // stop it first so the archive is consistent and lock free
+                Shell.run("am force-stop '${app.pkg}'", 60)
+                Thread.sleep(600)
+                log("已停止应用，保证数据一致")
+            }
             val dataDir = dataDirOf(app.pkg) ?: "/data/data/${app.pkg}"
             val found = Shell.isDir(dataDir)
             log("数据目录：$dataDir（" + if (found) "存在" else "未检测到，仍尝试打包" + "）")
@@ -191,8 +198,13 @@ object BackupEngine {
                     val errFile = "$dir/.tar_err"
                     // a real file (not a pipe) keeps tar's exit code meaningful
                     val gz = if (level > 0) "-czf" else "-cf"
-                    val exclude = if (Prefs.backupCache) ""
-                        else " --exclude=./cache --exclude=./code_cache"
+                    // profile locks are runtime state, they must never be restored
+                    val lockExclude =
+                        " --exclude='*.parentlock'" +
+                                " --exclude='./files/mozilla/*/lock'" +
+                                " --exclude='./files/mozilla/*/.parentlock'" +
+                                " --exclude='./files/mozilla/*/Telemetry.FailedProfileLocks.txt'"
+                    val exclude = (if (Prefs.backupCache) "" else " --exclude=./cache --exclude=./code_cache") + lockExclude
                     var pack = Shell.run(
                         "cd '$dataDir' && tar $gz '$dir/$DATA_FILE'$exclude . 2>'$errFile'",
                         3600

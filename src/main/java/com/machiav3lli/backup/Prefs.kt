@@ -102,6 +102,11 @@ object Prefs {
         get() = sp.getInt(KEY_DATA_LIMIT, 0)
         set(value) = sp.edit().putInt(KEY_DATA_LIMIT, value).apply()
 
+    /** stop the app before archiving its data (consistent archives, no stale locks) */
+    var stopBeforeBackup: Boolean
+        get() = sp.getBoolean(KEY_STOP_BEFORE_BACKUP, true)
+        set(value) = sp.edit().putBoolean(KEY_STOP_BEFORE_BACKUP, value).apply()
+
     var backupCache: Boolean
         get() = sp.getBoolean(KEY_BACKUP_CACHE, false)
         set(value) = sp.edit().putBoolean(KEY_BACKUP_CACHE, value).apply()
@@ -207,6 +212,7 @@ object Prefs {
     private const val KEY_RESTORE_SPECIAL = "restore.special"
     private const val KEY_RESTORE_SSAID = "restore.ssaid"
     private const val KEY_DATA_LIMIT = "backup.datalimit"
+    private const val KEY_STOP_BEFORE_BACKUP = "backup.stopBefore"
     private const val KEY_BACKUP_CACHE = "backup.cache"
     private const val KEY_ALLOW_DOWNGRADE = "restore.downgrade"
     private const val KEY_SKIP_INSTALL_FAIL = "restore.skipInstallFailure"

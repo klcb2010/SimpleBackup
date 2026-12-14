@@ -44,6 +44,7 @@ fun BackupSettingsPage(onBack: () -> Unit) {
     var perms by remember { mutableStateOf(Prefs.restorePermissions) }
     var special by remember { mutableStateOf(Prefs.restoreSpecial) }
     var skipFail by remember { mutableStateOf(Prefs.skipInstallFailure) }
+    var stopFirst by remember { mutableStateOf(Prefs.stopBeforeBackup) }
     var ssaid by remember { mutableStateOf(Prefs.restoreSsaid) }
     var limit by remember { mutableStateOf(Prefs.dataSizeLimitMb) }
     var cache by remember { mutableStateOf(Prefs.backupCache) }
@@ -217,6 +218,14 @@ fun BackupSettingsPage(onBack: () -> Unit) {
                         Spacer(Modifier.weight(1f))
                     }
                     Spacer(Modifier.height(10.dp))
+                    SwitchRow(
+                        "备份前停止应用",
+                        "先停止正在运行的应用再打包数据，避免数据不一致和残留的 profile 锁文件",
+                        stopFirst
+                    ) {
+                        stopFirst = it
+                        Prefs.stopBeforeBackup = it
+                    }
                     SwitchRow(
                         "备份应用缓存",
                         "应用缓存一般不需要备份，需要时再打开",
