@@ -145,10 +145,21 @@ object BackupEngine {
         var apkOk = false
         if (doApk) {
             log("复制 APK")
-            val paths = Shell.run("pm path '${app.pkg}'").output.lines()
-                .map { it.trim() }
-                .filter { it.startsWith("package:") }
-                .map { it.removePrefix("package:") }
+            val paths = ArrayList(
+                Shell.run("pm path '${app.pkg}'").output.lines()
+                    .map { it.trim() }
+                    .filter { it.startsWith("package:") }
+                    .map { it.removePrefix("package:") }
+            )
+            // some ROMs list only the base apk here while the native libraries
+            // live in split_config.*: those paths are in dumpsys
+            val dump = Shell.run("dumpsys package '${app.pkg}' 2>/dev/null", 120).output
+            Regex("splitCodePaths=\\[([^\\]]*)\\]").find(dump)?.groupValues?.get(1)
+                ?.split(':')
+                ?.map { it.trim() }
+                ?.filter { it.endsWith(".apk") && it !in paths }
+                ?.forEach { paths.add(it) }
+            log("APK 路径 ${paths.size} 个")
             if (paths.isEmpty()) {
                 log("取不到 APK 路径，跳过 APK")
             } else {
@@ -180,12 +191,8 @@ object BackupEngine {
                     val errFile = "$dir/.tar_err"
                     // a real file (not a pipe) keeps tar's exit code meaningful
                     val gz = if (level > 0) "-czf" else "-cf"
-                    // 运行期状态文件不能进备份：lock/.parentlock 会让引擎以为上一实例还在跑，
-                    // compatibility.ini 会让引擎认为 profile 属于别的版本（Gecko 会直接走 shutdown）。
-                    val stateExclude =
-                        " --exclude=\"*/lock\" --exclude=\"*/.parentlock\" --exclude=\"*/compatibility.ini\""
-                    val exclude = (if (Prefs.backupCache) "" else " --exclude=./cache --exclude=./code_cache") +
-                        stateExclude
+                    val exclude = if (Prefs.backupCache) ""
+                        else " --exclude=./cache --exclude=./code_cache"
                     var pack = Shell.run(
                         "cd '$dataDir' && tar $gz '$dir/$DATA_FILE'$exclude . 2>'$errFile'",
                         3600
@@ -193,9 +200,8 @@ object BackupEngine {
                     var packedKb = Shell.fileBytes("$dir/$DATA_FILE")
                     if ((!pack.ok || packedKb <= 0) && exclude.isNotEmpty()) {
                         log("排除缓存失败，改为完整打包")
-                        // 兜底也保留运行期状态文件的排除：带进去的 lock 会让还原后启动即崩。
                         pack = Shell.run(
-                            "cd '$dataDir' && tar $gz '$dir/$DATA_FILE'$stateExclude . 2>'$errFile'",
+                            "cd '$dataDir' && tar $gz '$dir/$DATA_FILE' . 2>'$errFile'",
                             3600
                         )
                         packedKb = Shell.fileBytes("$dir/$DATA_FILE")
@@ -359,6 +365,22 @@ object BackupEngine {
         }
 
         if (doApk && entry.hasApk) {
+            val savedApks = Shell.list("${entry.dir}/$APK_DIR").filter { it.endsWith(".apk") }
+            val savedAbis = savedApks
+                .flatMap { apkAbis(File("${entry.dir}/$APK_DIR/$it")) }
+                .distinct()
+            val deviceAbis = android.os.Build.SUPPORTED_ABIS.toList()
+            log(
+                "备份 APK ${savedApks.size} 个，原生库：" +
+                        (if (savedAbis.isEmpty()) "无" else savedAbis.joinToString("/"))
+            )
+            if (savedAbis.isNotEmpty() && deviceAbis.none { it in savedAbis }) {
+                log(
+                    "警告：备份的 ABI（${savedAbis.joinToString("/")}）与本机（${deviceAbis.joinToString("/")}）没有交集，" +
+                            "安装多半会报 NO_MATCHING_ABIS；这份备份只能还原数据"
+                )
+            }
+
             // Re-installing the very same version would move /data/app to a new
             // random directory; apps that remember their install path (B站 tribe,
             // split loaders, ...) then crash right after the data restore.
@@ -533,7 +555,6 @@ object BackupEngine {
                 if (Prefs.restorePermissions || Prefs.restoreSpecial) {
                     fixDataPermissions(target, entry.pkg, ownerBefore, log)
                 }
-                cleanupRuntimeState(target, log)
                 if (Prefs.restoreSsaid && entry.hasSsaid) restoreSsaid(entry, log)
                 return Result.success(Unit)
             }
@@ -563,7 +584,6 @@ object BackupEngine {
             }
 
             fixDataPermissions(target, entry.pkg, ownerBefore, log)
-            cleanupRuntimeState(target, log)
             val files = Shell.run("find '$target' -type f 2>/dev/null | wc -l").output.trim()
             log("数据已还原（$files 个文件）")
 
@@ -579,29 +599,23 @@ object BackupEngine {
         return Result.success(Unit)
     }
 
+    /** ABI folders (lib/<abi>/) inside an apk; empty when it has no native code. */
+    private fun apkAbis(file: File): List<String> = runCatching {
+        java.util.zip.ZipFile(file).use { zip ->
+            zip.entries().asSequence()
+                .mapNotNull { entry ->
+                    if (!entry.name.startsWith("lib/")) null
+                    else entry.name.split('/').getOrNull(1)?.takeIf { it.isNotEmpty() }
+                }
+                .distinct()
+                .toList()
+        }
+    }.getOrDefault(emptyList())
+
     /** versionName of the currently installed app, null when not installed. */
     private fun installedVersionName(pkg: String): String? {
         val out = Shell.run("dumpsys package '$pkg' 2>/dev/null | grep -m1 versionName=").output
         return Regex("versionName=(\\S+)").find(out)?.groupValues?.get(1)
-    }
-
-    /**
-     * 清掉还原进来的运行期状态文件。
-     *
-     * 备份时虽然已经排除，但老备份（或直接复制目录的备份）里往往带着这些文件：
-     * - `lock` / `.parentlock`：引擎会认为上一实例还在运行，启动后立刻走 shutdown；
-     * - `compatibility.ini`：记录的是备份当时的版本，版本一变（尤其降级）引擎会拒绝使用该 profile。
-     *
-     * 典型症状是 Gecko 系应用（Firefox）还原后每次启动都崩：
-     * `RuntimeException: GeckoRuntime is shutting down`。
-     */
-    private fun cleanupRuntimeState(target: String, log: (String) -> Unit) {
-        val r = Shell.run(
-            "find '$target' -maxdepth 6 \\( -name lock -o -name .parentlock -o -name compatibility.ini \\) -type f -print -delete 2>/dev/null",
-            120
-        )
-        val n = r.output.lineSequence().count { it.isNotBlank() }
-        if (n > 0) log("已清理 $n 个运行期状态文件（lock / .parentlock / compatibility.ini）")
     }
 
     /**
