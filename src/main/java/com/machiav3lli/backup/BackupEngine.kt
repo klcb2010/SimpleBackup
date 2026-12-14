@@ -584,6 +584,17 @@ object BackupEngine {
             }
 
             fixDataPermissions(target, entry.pkg, ownerBefore, log)
+            // stale profile locks (Firefox, Chromium) are archived while the app
+            // runs; restored they point at a dead process and the app refuses to
+            // start, so drop them right after unpacking
+            Shell.run(
+                "find '$target' -maxdepth 5 -name '.parentlock' -exec rm -f {} + 2>/dev/null; " +
+                        "find '$target' -maxdepth 5 -name 'parent.lock' -exec rm -f {} + 2>/dev/null; " +
+                        "find '$target' -maxdepth 5 -name 'lock' -type l -exec rm -f {} + 2>/dev/null; " +
+                        "find '$target' -maxdepth 5 -name 'Telemetry.FailedProfileLocks.txt' -exec rm -f {} + 2>/dev/null",
+                120
+            )
+            log("已清理残留的 profile 锁文件")
             val files = Shell.run("find '$target' -type f 2>/dev/null | wc -l").output.trim()
             log("数据已还原（$files 个文件）")
 
