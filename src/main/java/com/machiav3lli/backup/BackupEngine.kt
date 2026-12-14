@@ -42,6 +42,9 @@ object BackupEngine {
     private const val DATA_ENC_FILE = "data.tar.gz.enc"
     private const val SSAID_FILE = "ssaid.txt"
     private const val PERMS_FILE = "perms.txt"
+
+    /** our own package: force-stop / pm clear would kill the running task */
+    private const val SELF_PACKAGE = "com.machiav3lli.backup"
     private const val MAGIC = "CBA1"
 
     data class Entry(
@@ -176,7 +179,7 @@ object BackupEngine {
         var dataFile = DATA_FILE
         var cipher = CIPHER_NONE
         if (doData) {
-            if (Prefs.stopBeforeBackup) {
+            if (Prefs.stopBeforeBackup && app.pkg != SELF_PACKAGE) {
                 // a running app keeps writing (sqlite wal, firefox profile locks):
                 // stop it first so the archive is consistent and lock free
                 Shell.run("am force-stop '${app.pkg}'", 60)
@@ -523,6 +526,10 @@ object BackupEngine {
 
         if (doData && entry.hasData) {
             log("还原数据")
+            if (entry.pkg == SELF_PACKAGE) {
+                log("不能还原自己的数据（会清掉正在运行的备份程序），已跳过")
+                return Result.failure(Exception("不能还原自己的数据"))
+            }
             Shell.run("am force-stop '${entry.pkg}'")
             val target = dataDirOf(entry.pkg) ?: "/data/data/${entry.pkg}"
             Shell.mkdirs(target)
