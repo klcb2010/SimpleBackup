@@ -419,10 +419,18 @@ object BackupEngine {
                         return Result.failure(Exception("无法把 APK 复制到 /data/local/tmp"))
                     }
                     val downgrade = if (Prefs.allowDowngrade) "-d" else ""
+                    // pm checks the apk abi against the device default and rejects
+                    // a 32-bit only apk on a 64-bit system, even when the 32-bit
+                    // runtime is present. Hand the abi the apk carries over.
+                    val apkAbiList = staged.flatMap { apkAbis(File("$stage/$it")) }.distinct()
+                    val apkAbi = apkAbiList.firstOrNull { it in android.os.Build.SUPPORTED_ABIS }
+                        ?: apkAbiList.firstOrNull()
+                    val abiFlag = if (apkAbi != null) " --abi $apkAbi" else ""
+                    if (apkAbi != null) log("安装 ABI：$apkAbi（本机 ${android.os.Build.SUPPORTED_ABIS.joinToString("/")}）")
                     var output = ""
                     var installed = false
                     if (staged.size == 1) {
-                        val single = Shell.run("pm install -r $downgrade -t '$stage/${staged[0]}'", 900)
+                        val single = Shell.run("pm install -r $downgrade -t$abiFlag '$stage/${staged[0]}'", 900)
                         output = single.output.trim()
                         installed = single.ok || output.contains("Success")
                         if (!installed) {
@@ -430,7 +438,7 @@ object BackupEngine {
                             if (size.isNotEmpty()) {
                                 log("改用流式安装")
                                 val stream = Shell.run(
-                                    "cat '$stage/${staged[0]}' | pm install -r $downgrade -t -S $size",
+                                    "cat '$stage/${staged[0]}' | pm install -r $downgrade -t$abiFlag -S $size",
                                     900
                                 )
                                 output = stream.output.trim()
@@ -444,7 +452,7 @@ object BackupEngine {
                             Shell.run("stat -c %s '$stage/$it'").output.trim().toLongOrNull() ?: 0L
                         }
                         val total = sizes.values.sum()
-                        val create = Shell.run("pm install-create -r $downgrade -t -S $total", 300)
+                        val create = Shell.run("pm install-create -r $downgrade -t$abiFlag -S $total", 300)
                         val session = Regex("\\[(\\d+)]").find(create.output)?.groupValues?.get(1)
                         if (session == null) {
                             log("install-create 失败：" + create.output.trim().take(200))
