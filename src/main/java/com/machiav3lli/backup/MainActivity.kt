@@ -12,7 +12,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -43,7 +46,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -108,6 +113,7 @@ fun AppRoot() {
     var progressDone by remember { mutableStateOf(0) }
     var progressTotal by remember { mutableStateOf(0) }
     var progressMessage by remember { mutableStateOf("") }
+    var progressLabel by remember { mutableStateOf("") }
     var toast by remember { mutableStateOf<String?>(null) }
     var appsKey by remember { mutableStateOf(0) }
     var selectionReset by remember { mutableStateOf(0) }
@@ -324,6 +330,7 @@ fun AppRoot() {
         progressDone = 0
         progressTotal = 0
         progressMessage = ""
+        progressLabel = ""
         val logFile = Logging.begin(title)
         scope.launch {
             val log: (String) -> Unit = { line ->
@@ -334,6 +341,7 @@ fun AppRoot() {
                 progressDone = done
                 progressTotal = total
                 if (msg.isNotEmpty()) progressMessage = msg
+                progressLabel = if (msg == "完成") "" else msg
             }
             val result = withContext(Dispatchers.IO) { runCatching { block(log, tick) } }
             result.exceptionOrNull()?.let { log("错误：" + (it.message ?: it.toString())) }
@@ -595,10 +603,26 @@ fun AppRoot() {
             text = {
                 Column {
                     if (progressTotal > 0) {
-                        Text(
-                            text = "已完成 $progressDone / $progressTotal",
-                            style = MaterialTheme.typography.titleMedium
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "已完成 $progressDone / $progressTotal",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            if (progressLabel.isNotEmpty()) {
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = progressLabel,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(10.dp))
                         LinearProgressIndicator(
                             progress = {

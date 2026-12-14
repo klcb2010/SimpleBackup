@@ -97,7 +97,7 @@ fun SettingsPage(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "备份通过 root 写入，可以是任意路径（例如 /sdcard/backups）。",
+                    text = "默认 /storage/emulated/0/backups，不存在会自动创建；备份通过 root 写入，也可以改成其他路径。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

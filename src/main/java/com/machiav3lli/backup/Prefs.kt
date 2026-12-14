@@ -15,15 +15,25 @@ object Prefs {
     fun init(context: Context) {
         if (!::sp.isInitialized) {
             sp = context.getSharedPreferences("cloud_backup", Context.MODE_PRIVATE)
-            if (!sp.contains(KEY_BACKUP_DIR)) {
+            val saved = sp.getString(KEY_BACKUP_DIR, "") ?: ""
+            // move users who still sit on the old default (Android/data/.../Backups)
+            if (saved.isEmpty() || saved == legacyBackupDir(context)) {
                 sp.edit().putString(KEY_BACKUP_DIR, defaultBackupDir(context)).apply()
             }
         }
     }
 
     fun defaultBackupDir(context: Context): String =
+        Environment.getExternalStorageDirectory().absolutePath.trimEnd('/') + "/backups"
+
+    /** Old default location (app specific dir), only used to migrate old installs. */
+    fun legacyBackupDir(context: Context): String =
         (context.getExternalFilesDir(null) ?: context.filesDir)
             .absolutePath + "/Backups"
+
+    var legacyMigrated: Boolean
+        get() = sp.getBoolean(KEY_LEGACY_MIGRATED, false)
+        set(value) = sp.edit().putBoolean(KEY_LEGACY_MIGRATED, value).apply()
 
     /** Legacy external path, only used for display hints. */
     val legacyPublicDir: String
@@ -199,6 +209,7 @@ object Prefs {
     }
 
     private const val KEY_BACKUP_DIR = "backup.dir"
+    private const val KEY_LEGACY_MIGRATED = "backup.dir.migrated"
     private const val KEY_BACKUP_TARGET = "backup.target"
     private const val KEY_MAX_BACKUPS = "backup.maxcount"
     private const val KEY_BACKUP_APK = "backup.apk"
