@@ -42,6 +42,7 @@ object BackupEngine {
     private const val DATA_ENC_FILE = "data.tar.gz.enc"
     private const val SSAID_FILE = "ssaid.txt"
     private const val PERMS_FILE = "perms.txt"
+    private const val DE_FILE = "de.tar.gz"
 
     /** our own package: force-stop / pm clear would kill the running task */
     private const val SELF_PACKAGE = "com.machiav3lli.backup"
@@ -61,6 +62,8 @@ object BackupEngine {
         val dataFile: String = DATA_FILE,
         val hasSsaid: Boolean = false,
         val hasPerms: Boolean = false,
+        /** device-encrypted app data, /data/user_de/0/<pkg> */
+        val hasDe: Boolean = false,
         val remote: Boolean = false,
     ) {
         val stamp: String get() = dir.substringAfterLast('/')
@@ -118,6 +121,7 @@ object BackupEngine {
             dataFile = json.optString("dataFile", DATA_FILE),
             hasSsaid = json.optBoolean("ssaid"),
             hasPerms = json.optBoolean("perms"),
+            hasDe = json.optBoolean("de"),
         ).takeIf { it.pkg.isNotEmpty() && (it.hasApk || it.hasData) }
     } catch (t: Throwable) {
         null
@@ -276,6 +280,24 @@ object BackupEngine {
             }
         }
 
+        var deOk = false
+        if (doData) {
+            // many apps (the MIUI launcher for one) keep real state in the
+            // device-encrypted dir /data/user_de/0/<pkg>; the ce dir alone
+            // restores to a factory default
+            val deDir = "/data/user_de/0/${app.pkg}"
+            if (Shell.isDir(deDir) && Shell.sizeKb(deDir) > 0) {
+                val gzDe = if (Prefs.compressionLevel > 0) "-czf" else "-cf"
+                val packDe = Shell.run(
+                    "cd '$deDir' && tar $gzDe '$dir/$DE_FILE' . 2>'$dir/.tar_err'",
+                    1800
+                )
+                val deKb = Shell.fileBytes("$dir/$DE_FILE")
+                deOk = packDe.ok && deKb > 0
+                log("附加数据（de）：" + if (deOk) "已打包 ${deKb / 1024} MB" else "打包失败")
+            }
+        }
+
         var permsOk = false
         if (doData && Prefs.restorePermissions) {
             val perms = collectPerms(app.pkg)
@@ -316,6 +338,7 @@ object BackupEngine {
             put("dataFile", dataFile)
             put("ssaid", ssaidOk)
             put("perms", permsOk)
+            put("de", deOk)
             put("size", size)
             put("device", android.os.Build.MODEL)
         }
@@ -342,6 +365,7 @@ object BackupEngine {
                 dataFile = dataFile,
                 hasSsaid = ssaidOk,
                 hasPerms = permsOk,
+                hasDe = deOk,
             )
         )
     }
@@ -626,6 +650,27 @@ object BackupEngine {
             log("已清理残留的 profile 锁文件")
             val files = Shell.run("find '$target' -type f 2>/dev/null | wc -l").output.trim()
             log("数据已还原（$files 个文件）")
+
+            val deArchive = "${entry.dir}/$DE_FILE"
+            if (Shell.exists(deArchive) && Shell.fileBytes(deArchive) > 0) {
+                val deDir = "/data/user_de/0/${entry.pkg}"
+                Shell.mkdirs(deDir)
+                val unpackDe = Shell.run("tar -xpf '$deArchive' -C '$deDir' 2>&1", 1800)
+                if (unpackDe.ok) {
+                    val uid = Regex("uid:(\\d+)")
+                        .find(Shell.run("pm list packages -U 2>/dev/null | grep '${entry.pkg}'").output)
+                        ?.groupValues?.get(1)
+                        ?: ownerBefore?.substringBefore(":")
+                    if (!uid.isNullOrEmpty()) {
+                        Shell.run("chown -R $uid:$uid '$deDir' 2>/dev/null")
+                    }
+                    Shell.run("find '$deDir' -type d -exec chmod 771 {} + 2>/dev/null")
+                    Shell.run("find '$deDir' -type f -exec chmod 660 {} + 2>/dev/null")
+                    log("附加数据（de）已还原")
+                } else {
+                    log("附加数据（de）解包失败：" + unpackDe.output.take(200))
+                }
+            }
 
             if (Prefs.restorePermissions) {
                 restorePerms(entry, log)

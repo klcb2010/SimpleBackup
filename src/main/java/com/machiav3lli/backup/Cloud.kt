@@ -418,6 +418,7 @@ object CloudSync {
             if (entry.hasData) items.add(entry.dataFile to entry.dataFile)
             if (entry.hasSsaid) items.add("ssaid.txt" to "ssaid.txt")
             if (entry.hasPerms) items.add("perms.txt" to "perms.txt")
+            if (entry.hasDe) items.add("de.tar.gz" to "de.tar.gz")
             if (entry.hasApk) {
                 target.ensureDir("$remoteDir/apk")
                 for (apk in Shell.list("${entry.dir}/apk").filter { it.endsWith(".apk") }) {
@@ -650,6 +651,7 @@ object CloudCatalog {
             dataFile = json.optString("dataFile", "data.tar.gz"),
             hasSsaid = json.optBoolean("ssaid"),
             hasPerms = json.optBoolean("perms"),
+            hasDe = json.optBoolean("de"),
             remote = true,
         )
     }
@@ -727,6 +729,13 @@ object CloudRestore {
                 log("下载失败：${entry.dataFile}")
             } else {
                 log("已下载 ${entry.dataFile}（${dest.length() / 1024 / 1024} MB）")
+            }
+        }
+        if (entry.hasDe) {
+            log("下载 de.tar.gz")
+            if (!target.download("${entry.dir}/de.tar.gz", File(root, "de.tar.gz"))) {
+                failed = true
+                log("下载失败：de.tar.gz")
             }
         }
         for (extra in listOf("ssaid.txt", "perms.txt")) {
