@@ -212,6 +212,9 @@ object BackupEngine {
                                 " --exclude='./files/mozilla/*/.parentlock'" +
                                 " --exclude='./files/mozilla/*/Telemetry.FailedProfileLocks.txt'"
                     val exclude = (if (Prefs.backupCache) "" else " --exclude=./cache --exclude=./code_cache") + lockExclude
+                    // sockets / fifos (live sockets from a killed app) make tar abort
+                    // with "unknown file type 140000" and drop the whole archive
+                    Shell.run("find '$dataDir' \\( -type s -o -type p \\) -delete 2>/dev/null", 120)
                     var pack = Shell.run(
                         "cd '$dataDir' && tar $gz '$dir/$DATA_FILE'$exclude . 2>'$errFile'",
                         3600
@@ -294,7 +297,7 @@ object BackupEngine {
                 )
                 val deKb = Shell.fileBytes("$dir/$DE_FILE")
                 deOk = packDe.ok && deKb > 0
-                log("附加数据（de）：" + if (deOk) "已打包 ${deKb / 1024} MB" else "打包失败")
+                log("附加数据（de）：" + if (deOk) "已打包 ${deKb / 1024} KB" else "打包失败")
             }
         }
 
