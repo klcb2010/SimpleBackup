@@ -21,8 +21,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.widget.Toast
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.machiav3lli.backup.BuildConfig
@@ -40,6 +42,7 @@ fun SettingsPage(
     onUseDefaultDir: () -> Unit,
     onRefresh: () -> Unit,
 ) {
+    val context = LocalContext.current
     var dir by remember { mutableStateOf(backupDir) }
     var apk by remember { mutableStateOf(Prefs.backupApk) }
     var data by remember { mutableStateOf(Prefs.backupData) }
@@ -172,8 +175,11 @@ fun SettingsPage(
                             label = "$count",
                             selected = maxBackups == count
                         ) {
-                            maxBackups = count
-                            Prefs.maxBackupsPerApp = count
+                            if (maxBackups != count) {
+                                maxBackups = count
+                                Prefs.maxBackupsPerApp = count
+                                Toast.makeText(context, "已保存：每个应用保留 $count 份备份", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                 }
@@ -185,8 +191,11 @@ fun SettingsPage(
                             label = "$count",
                             selected = maxBackups == count
                         ) {
-                            maxBackups = count
-                            Prefs.maxBackupsPerApp = count
+                            if (maxBackups != count) {
+                                maxBackups = count
+                                Prefs.maxBackupsPerApp = count
+                                Toast.makeText(context, "已保存：每个应用保留 $count 份备份", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     }
                 }
