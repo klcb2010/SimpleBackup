@@ -68,11 +68,20 @@ fun AppsPage(
     val sourceEntries = remember(backups, cloudBackups, restoreSource) {
         if (restoreSource == SOURCE_CLOUD) cloudBackups else backups
     }
-    val latestBackups = remember(sourceEntries) {
-        sourceEntries.groupBy { it.pkg }
+    // every version of every app, newest first (with "保留 N 份" older versions
+    // are still on disk and must be selectable when restoring)
+    val allBackups = remember(sourceEntries) {
+        sourceEntries.sortedWith(
+            compareBy<BackupEngine.Entry> { it.label.lowercase() }
+                .thenByDescending { it.time }
+        )
+    }
+    val latestBackups = remember(allBackups) {
+        allBackups.groupBy { it.pkg }
             .mapNotNull { (_, list) -> list.maxByOrNull { it.time } }
             .sortedBy { it.label.lowercase() }
     }
+    val latestDirs = remember(latestBackups) { latestBackups.map { it.dir }.toSet() }
     var query by remember { mutableStateOf("") }
     // what to include, everything selected by default
     var doApk by remember { mutableStateOf(true) }
@@ -80,9 +89,9 @@ fun AppsPage(
     // backup target: device and cloud are independent, both on by default
     var toDevice by remember { mutableStateOf(true) }
     var toCloud by remember { mutableStateOf(true) }
-    // only *unchecked* keys are stored: everything is selected by default and a
-    // tap is always reflected immediately, no matter what the list state is
-    val unchecked = remember { mutableStateMapOf<String, Boolean>() }
+    // explicit tick overrides; without one, backup mode selects everything and
+    // restore mode selects the newest backup of each app
+    val overrides = remember { mutableStateMapOf<String, Boolean>() }
 
     // an unreachable cloud must not stay highlighted
     LaunchedEffect(cloudReady, cloudLoading, restoreSource) {
@@ -95,10 +104,18 @@ fun AppsPage(
     }
 
     // clears the ticks after a batch job finished
-    fun isChecked(key: String): Boolean = unchecked[key] != true
+    fun isChecked(key: String): Boolean =
+        overrides[key] ?: (if (restore) key in latestDirs else true)
 
     fun setChecked(key: String, checked: Boolean) {
-        if (checked) unchecked.remove(key) else unchecked[key] = true
+        overrides[key] = checked
+        if (restore && checked) {
+            // one version per app: ticking another version switches to it
+            val pkg = allBackups.firstOrNull { it.dir == key }?.pkg ?: return
+            allBackups.forEach {
+                if (it.pkg == pkg && it.dir != key) overrides[it.dir] = false
+            }
+        }
     }
 
     val localPkgs = remember(backups) { backups.map { it.pkg }.toSet() }
@@ -116,8 +133,8 @@ fun AppsPage(
     LaunchedEffect(resetKey) {
         // after a batch job start from an empty selection, never from "all"
         if (resetKey <= 0) return@LaunchedEffect
-        if (restore) latestBackups.forEach { unchecked[it.dir] = true }
-        else baseApps.forEach { unchecked[it.pkg] = true }
+        if (restore) allBackups.forEach { overrides[it.dir] = false }
+        else baseApps.forEach { overrides[it.pkg] = false }
     }
 
     // "最近更新": only the apps whose package changed during the last three
@@ -131,14 +148,14 @@ fun AppsPage(
         query.isEmpty() ||
                 it.label.contains(query, true) || it.pkg.contains(query, true)
     }
-    val filteredBackups = latestBackups.filter {
+    val filteredBackups = allBackups.filter {
         query.isEmpty() ||
                 it.label.contains(query, true) || it.pkg.contains(query, true)
     }
 
     val selectedApps = visibleApps.filter { isChecked(it.pkg) }
-    val selectedBackups = latestBackups.filter { isChecked(it.dir) }
-    val total = if (restore) latestBackups.size else visibleApps.size
+    val selectedBackups = allBackups.filter { isChecked(it.dir) }
+    val total = if (restore) allBackups.size else visibleApps.size
     val selectedCount = if (restore) selectedBackups.size else selectedApps.size
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -168,23 +185,20 @@ fun AppsPage(
                 )
             }
             TextButton(onClick = {
-                if (restore) unchecked.clear()
-                else visibleApps.forEach { unchecked.remove(it.pkg) }
+                if (restore) {
+                    // one version per app -> select the newest of each
+                    allBackups.forEach { e -> overrides[e.dir] = e.dir in latestDirs }
+                } else visibleApps.forEach { overrides[it.pkg] = true }
             }) {
                 Text("全选", style = MaterialTheme.typography.labelMedium)
             }
             TextButton(onClick = {
-                // really invert: checked become unchecked and vice versa
                 if (restore) {
-                    latestBackups.forEach {
-                        if (isChecked(it.dir)) unchecked[it.dir] = true else unchecked.remove(it.dir)
-                    }
+                    allBackups.forEach { overrides[it.dir] = false }
                 } else {
-                    visibleApps.forEach {
-                        if (isChecked(it.pkg)) unchecked[it.pkg] = true else unchecked.remove(it.pkg)
-                    }
+                    visibleApps.forEach { overrides[it.pkg] = !isChecked(it.pkg) }
                 }
-            }) { Text("反选", style = MaterialTheme.typography.labelMedium) }
+            }) { Text(if (restore) "清空" else "反选", style = MaterialTheme.typography.labelMedium) }
         }
 
         // where: restore source (local / cloud) or backup target (local / cloud, both on)
@@ -276,7 +290,7 @@ fun AppsPage(
                 }
                 items(filteredBackups, key = { it.dir }) { entry ->
                     SelectRow(
-                        title = entry.label,
+                        title = entry.label + (if (entry.dir in latestDirs) "（最新）" else ""),
                         subtitle = entry.pkg + " · " + entry.versionName +
                                 " · " + formatTime(entry.time) +
                                 " · " + (if (entry.remote) "云端" else "本地") +
