@@ -996,6 +996,24 @@ fun AppRoot() {
                                 }
                             }
                         }
+                    },
+                    onSyncDown = {
+                        val target = CloudFactory.current()
+                        if (target == null) {
+                            toast = "请先填写并保存云端配置"
+                        } else {
+                            runTask("同步到本地") { log, tick ->
+                                val result = CloudSync.downloadMissing(
+                                    Prefs.backupDir, target,
+                                    File(context.cacheDir, "cloud_download"), log
+                                ) { index, total, label -> tick(index, total, label) }
+                                result.exceptionOrNull()?.let { log("失败：" + (it.message ?: "")) }
+                                result.getOrNull()?.let {
+                                    log("完成：下载 ${it.files} 份，${it.bytes / 1024 / 1024} MB")
+                                }
+                                tick(1, 1, "完成")
+                            }
+                        }
                     }
                 )
 

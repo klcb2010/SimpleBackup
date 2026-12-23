@@ -402,6 +402,57 @@ object CloudSync {
         return Result.success(Summary(files, bytes))
     }
 
+    /**
+     * Pulls every backup that exists in the cloud but not locally (same pkg +
+     * stamp), so both sides end up with the same list. Streaming download is
+     * reused from [CloudRestore.fetch]; already present backups are skipped.
+     */
+    fun downloadMissing(
+        root: String,
+        target: CloudTarget,
+        cacheDir: File,
+        log: (String) -> Unit,
+        onProgress: (Int, Int, String) -> Unit = { _, _, _ -> },
+    ): Result<Summary> {
+        if (root.isEmpty()) return Result.failure(Exception("备份目录未设置"))
+        Prefs.backupDirError(root)?.let { return Result.failure(Exception(it)) }
+        log("读取云端备份列表")
+        val cloudEntries = CloudCatalog.load(target, log).getOrDefault(emptyList())
+        if (cloudEntries.isEmpty()) return Result.failure(Exception("云端没有备份"))
+        val local = BackupEngine.listBackups(root)
+        val localKeys = local.map { it.pkg to it.stamp }.toSet()
+        val missing = cloudEntries.filter { (it.pkg to it.stamp) !in localKeys }
+        log("云端 ${cloudEntries.size} 份，本地 ${local.size} 份，需要下载 ${missing.size} 份")
+        if (missing.isEmpty()) return Result.success(Summary(0, 0L))
+
+        var files = 0
+        var bytes = 0L
+        for ((index, entry) in missing.withIndex()) {
+            onProgress(index, missing.size, entry.label)
+            log("[${index + 1}/${missing.size}] ${entry.label}（${entry.pkg}/${entry.stamp}）")
+            val fetched = CloudRestore.fetch(entry, cacheDir, target, log)
+            if (fetched == null) {
+                log("  下载失败，跳过")
+                continue
+            }
+            val dest = "$root/${entry.pkg}/${entry.stamp}"
+            if (!Shell.mkdirs("$root/${entry.pkg}")) {
+                log("  无法创建目录：$root/${entry.pkg}")
+                continue
+            }
+            val move = Shell.run("rm -rf '$dest' && mv '${fetched.dir}' '$dest'")
+            if (!move.ok) {
+                log("  保存到本地失败：${move.output.trim().take(200)}")
+                continue
+            }
+            val size = Shell.sizeKb(dest) * 1024
+            bytes += size
+            files++
+            log("  已保存到本地 $dest（${size / 1024 / 1024} MB）")
+        }
+        return Result.success(Summary(files, bytes))
+    }
+
     /** Uploads one backup (info.json + apk/ + data + ssaid). */
     fun uploadEntry(
         entry: BackupEngine.Entry,

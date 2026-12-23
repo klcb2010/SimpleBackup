@@ -36,6 +36,7 @@ fun CloudPage(
     onTest: () -> Unit,
     onDiagnose: () -> Unit,
     onSync: () -> Unit,
+    onSyncDown: () -> Unit = {},
 ) {
     var type by remember { mutableStateOf(Prefs.cloudType) }
     var webdavUrl by remember { mutableStateOf(Prefs.webdavUrl) }
@@ -247,6 +248,18 @@ fun CloudPage(
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("同步本地备份到云端") }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { save(); onSyncDown() },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("同步云端备份到本地") }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "「云端到本地」只下载本地缺少的备份（按应用+时间戳比对），不会覆盖已有文件。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = "当前：" + Prefs.cloudSummary(),
