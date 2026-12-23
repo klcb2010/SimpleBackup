@@ -243,7 +243,7 @@ fun CloudPage(
                     Text("诊断云端（写入日志）")
                 }
                 Spacer(Modifier.height(10.dp))
-                Button(
+                OutlinedButton(
                     onClick = { save(); onSync() },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth()
