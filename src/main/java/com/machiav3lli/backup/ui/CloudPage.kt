@@ -256,7 +256,7 @@ fun CloudPage(
                 ) { Text("同步云端备份到本地") }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "「云端到本地」只下载本地缺少的备份（按应用+时间戳比对），不会覆盖已有文件。",
+                    text = "两个方向都只补齐缺失的备份（按应用+时间戳比对），不会覆盖已有文件：本地→云端上传云端没有的，云端→本地下载本地没有的。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

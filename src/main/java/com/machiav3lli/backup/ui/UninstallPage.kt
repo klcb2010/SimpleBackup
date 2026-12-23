@@ -48,6 +48,7 @@ fun UninstallPage(
     busy: Boolean,
     onBack: () -> Unit,
     onUninstall: (List<AppEntry>) -> Unit,
+    includeSystem: Boolean = false,
 ) {
     // only explicit picks are stored: uninstalling is destructive, nothing is
     // checked by default
@@ -90,7 +91,9 @@ fun UninstallPage(
         }
 
         Text(
-            text = "下面是备份不完整（本地或云端缺失）的非系统应用，卸载会连应用数据一起删除。",
+            text = if (includeSystem)
+                "下面是备份不完整（本地或云端缺失）的应用，包含系统应用（标「系统」，谨慎卸载）；卸载会连应用数据一起删除。"
+            else "下面是备份不完整（本地或云端缺失）的非系统应用，卸载会连应用数据一起删除。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
@@ -140,7 +143,8 @@ fun UninstallPage(
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = app.pkg + " · " + app.versionName,
+                                text = app.pkg + " · " + app.versionName +
+                                        (if (app.system) " · 系统" else ""),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

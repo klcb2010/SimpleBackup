@@ -150,7 +150,9 @@ fun AppRoot() {
         val local = backups.map { it.pkg }.toSet()
         val cloudConfigured = Prefs.cloudType != "none" && cloudBackups.isNotEmpty()
         val cloud = if (cloudConfigured) cloudBackups.map { it.pkg }.toSet() else local
-        apps.filter { !it.system && (it.pkg !in local || it.pkg !in cloud) }
+        // `apps` already honors 设置→包含系统应用, so system apps show up here
+        // exactly when the user enabled that switch
+        apps.filter { it.pkg !in local || it.pkg !in cloud }
     }
 
     /** backups (local and cloud) whose app is no longer installed */
@@ -856,7 +858,8 @@ fun AppRoot() {
                     apps = uninstallCandidates,
                     busy = progressTitle != null,
                     onBack = { showUninstall = false },
-                    onUninstall = { list -> uninstallApps(list) }
+                    onUninstall = { list -> uninstallApps(list) },
+                    includeSystem = Prefs.includeSystem
                 )
 
                 showOrphanRestore -> BackupsPage(

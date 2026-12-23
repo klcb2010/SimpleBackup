@@ -15,6 +15,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -23,6 +24,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,9 +59,14 @@ fun FreezePage(
 ) {
     val checked = remember { mutableStateMapOf<String, Boolean>() }
     var askConfirm by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
     val candidates = remember(apps, frozen, freeze, includeSystem) {
         if (freeze) apps.filter { (includeSystem || !it.system) && it.pkg !in frozen }
         else apps.filter { it.pkg in frozen }
+    }
+    val visible = candidates.filter {
+        query.isEmpty() ||
+                it.label.contains(query, true) || it.pkg.contains(query, true)
     }
     val selected = candidates.filter { checked[it.pkg] == true }
 
@@ -85,12 +92,12 @@ fun FreezePage(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            if (candidates.isNotEmpty()) {
-                TextButton(onClick = { candidates.forEach { checked[it.pkg] = true } }) {
+            if (visible.isNotEmpty()) {
+                TextButton(onClick = { visible.forEach { checked[it.pkg] = true } }) {
                     Text("全选", style = MaterialTheme.typography.labelMedium)
                 }
                 TextButton(onClick = {
-                    candidates.forEach {
+                    visible.forEach {
                         if (checked[it.pkg] == true) checked.remove(it.pkg) else checked[it.pkg] = true
                     }
                 }) { Text("反选", style = MaterialTheme.typography.labelMedium) }
@@ -108,6 +115,23 @@ fun FreezePage(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
         )
 
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            label = { Text("搜索") },
+            singleLine = true,
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Filled.Clear, contentDescription = "清空")
+                    }
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        )
+
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
@@ -115,16 +139,17 @@ fun FreezePage(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (candidates.isEmpty()) {
+            if (visible.isEmpty()) {
                 item {
                     Text(
-                        text = if (freeze) "没有可以冻结的应用。" else "当前没有被冻结的应用。",
+                        text = if (query.isNotEmpty()) "没有匹配「$query」的程序。"
+                        else if (freeze) "没有可以冻结的应用。" else "当前没有被冻结的应用。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-            items(candidates, key = { it.pkg }) { app ->
+            items(visible, key = { it.pkg }) { app ->
                 val isChecked = checked[app.pkg] == true
                 val isFrozen = app.pkg in frozen
                 Card(
